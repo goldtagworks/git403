@@ -2125,7 +2125,9 @@ test("머지: 방식·원격 브랜치 삭제 인자, 확인 취소는 보내지
   await expect(toastsOf(page).filter({ hasText: "머지 완료" })).toBeVisible();
   const m = await callsOf(page, "pr_merge");
   expect(m).toHaveLength(1);
-  expect(JSON.parse(m[0][1])).toMatchObject({ number: 131, method: "squash", deleteBranch: true });
+  expect(JSON.parse(m[0][1])).toMatchObject({ number: 131, method: "squash", deleteBranch: true, expectedHeadSha: "a131b2c3d4e5f6" });
+  expect(JSON.parse(m[0][1])).toMatchObject({ number: 131 });
+  await expect(toastsOf(page).filter({ hasText: "demo/git403#131" }).first()).toBeVisible();
   const asked = await page.evaluate(() => (window as any).__asked as string[]);
   expect(asked.at(-1)).toContain("Squash");
   expect(asked.at(-1)).toContain("원격 브랜치");
@@ -2152,6 +2154,47 @@ test("머지 충돌·초안은 버튼을 막고 이유를 보이며, 화면이 �
   await merge.click();
   await expect(toastsOf(page).filter({ hasText: "merge conflicts" })).toBeVisible();
   await expect(merge).toBeVisible();
+});
+
+test("머지: 화면이 본 head와 달라지면 백엔드가 거절한다", async ({ page }) => {
+  await writeOpen(page);
+  // 화면을 본 뒤 head가 바뀐 것: 화면 상세는 그대로, 백엔드(mock) 쪽 head만 바뀜
+  await page.evaluate(() => ((window as any).__prDetail = { 131: { headSha: "ffffffffffff" } }));
+  await wr(page).getByRole("button", { name: "머지", exact: true }).click();
+  await expect(toastsOf(page).filter({ hasText: "head changed" })).toBeVisible();
+  expect(await callsOf(page, "pr_merge")).toHaveLength(1);
+});
+
+test("머지: 포크 PR은 브랜치 삭제를 끄고 이유를 보인다", async ({ page }) => {
+  await writeOpen(page, { __prDetail: { 131: { crossRepo: true } } });
+  const box = wr(page).getByRole("checkbox", { name: "머지 후 원격 브랜치 삭제" });
+  await expect(box).toBeDisabled();
+  await expect(box).not.toBeChecked();
+  await expect(wr(page)).toContainText("포크");
+});
+
+test("머지: 포크 여부를 모르면 확인 문구가 '가능하면 삭제'", async ({ page }) => {
+  await writeOpen(page, { __prDetail: { 131: { crossRepo: null } } });
+  await wr(page).getByRole("checkbox", { name: "머지 후 원격 브랜치 삭제" }).check();
+  await wr(page).getByRole("button", { name: "머지", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__asked.length)).toBe(1);
+  expect(await page.evaluate(() => (window as any).__asked[0])).toContain("가능하면");
+});
+
+test("머지 가능 여부 계산 중(UNKNOWN)이면 안내하고 버튼은 유지", async ({ page }) => {
+  await writeOpen(page, { __prDetail: { 131: { mergeable: "UNKNOWN" } } });
+  await expect(wr(page)).toContainText("머지 가능 여부 계산 중");
+  await expect(wr(page).getByRole("button", { name: "머지", exact: true })).toBeEnabled();
+});
+
+test("코멘트 실패 뒤에도 타임라인을 다시 읽는다(실제로 게시됐는지 보이게)", async ({ page }) => {
+  await writeOpen(page, { __prWriteFail: "timeout" });
+  await wr(page).getByRole("textbox").fill("글");
+  const before = (await callsOf(page, "pr_detail")).length;
+  await wr(page).getByRole("button", { name: "코멘트 보내기" }).click();
+  await expect(toastsOf(page).filter({ hasText: "timeout" })).toBeVisible();
+  await expect.poll(async () => (await callsOf(page, "pr_detail")).length).toBeGreaterThan(before);
+  await expect(wr(page).getByRole("textbox")).toHaveValue("글");
 });
 
 test("쓰기 실패는 오류 토스트이고 입력은 그대로 남고 다시 보낼 수 있다", async ({ page }) => {

@@ -28,9 +28,13 @@ export const PrWrite = memo(function PrWrite({ pr, d, target, repo, onDone }: { 
   const ev = events.includes(event) ? event : "COMMENT";
   const needBody = ev !== "APPROVE";
   const mergeBlock = pr.draft ? t("prr.w.blockDraft") : d.mergeable === "CONFLICTING" ? t("prr.w.blockConflict") : null;
+  const fork = d.crossRepo === true; // 포크 PR의 head 브랜치는 다른 저장소에 있어 지우지 않는다
+  const delOn = del && !fork;
+  const slug = `${target.repo.owner}/${target.repo.name}`;
 
-  /** 하나씩만: 잠금 → 실행 → 성공이면 (저장소가 그대로일 때만) 새로고침. 실패는 오류 토스트, 입력은 그대로 */
-  const send = async (go: () => Promise<boolean>) => {
+  /** 하나씩만: 잠금 → 실행 → 성공이면 (저장소가 그대로일 때만) 새로고침. 실패는 오류 토스트, 입력은 그대로.
+   *  게시류(`refresh`)는 실패해도(시간 초과 등 실제로는 게시됐을 수 있음) 타임라인을 조용히 다시 읽어 보이게 한다 */
+  const send = async (go: () => Promise<boolean>, refresh = false) => {
     if (lock.current) return;
     lock.current = true;
     setBusy(true);
@@ -38,6 +42,7 @@ export const PrWrite = memo(function PrWrite({ pr, d, target, repo, onDone }: { 
       if (await go() && ctx.repo === repo) (onDone(), prBus.emit());
     } catch (e) {
       toastError(e);
+      if (refresh && ctx.repo === repo) onDone();
     } finally {
       lock.current = false;
       setBusy(false);
@@ -49,28 +54,28 @@ export const PrWrite = memo(function PrWrite({ pr, d, target, repo, onDone }: { 
     text &&
     send(async () => {
       await api.prComment(acct, target.repo, pr.number, text, lr);
-      toast(t("prr.w.commentDone"), { kind: "success", detail: `#${pr.number}` });
+      toast(t("prr.w.commentDone"), { kind: "success", detail: `${slug}#${pr.number}` });
       setBody("");
       return true;
-    });
+    }, true);
   const review = () =>
     (!needBody || text) &&
     send(async () => {
       if (!(await ask(t("prr.w.reviewConfirm", { num: pr.number, kind: t(EVENT_KEY[ev]) }), { title: t("prr.w.review"), kind: "warning" }))) return false;
       await api.prReview(acct, target.repo, pr.number, ev, text, lr);
-      toast(t("prr.w.reviewDone"), { kind: "success", detail: `#${pr.number} · ${t(EVENT_KEY[ev])}` });
+      toast(t("prr.w.reviewDone"), { kind: "success", detail: `${slug}#${pr.number} · ${t(EVENT_KEY[ev])}` });
       setBody("");
       return true;
-    });
+    }, true);
   const merge = () =>
     !mergeBlock &&
     send(async () => {
       const label = METHODS.find((m) => m.v === method)!.label;
-      const msg = t(del ? "prr.w.mergeConfirmDel" : "prr.w.mergeConfirm", { num: pr.number, method: label, head: pr.head });
+      const msg = t(!delOn ? "prr.w.mergeConfirm" : d.crossRepo === false ? "prr.w.mergeConfirmDel" : "prr.w.mergeConfirmDelMaybe", { num: pr.number, method: label, head: pr.head });
       if (!(await ask(msg, { title: t("prr.w.merge"), kind: "warning" }))) return false;
-      const r = await api.prMerge(acct, target.repo, pr.number, method, del, lr);
+      const r = await api.prMerge(acct, target.repo, pr.number, method, delOn, d.headSha, lr);
       setMerged(true);
-      toast(t("prr.w.mergeDone"), { kind: r.branchNote ? "warning" : "success", detail: [`#${pr.number} · ${label}`, r.branchNote].filter(Boolean).join("\n") });
+      toast(t("prr.w.mergeDone"), { kind: r.branchNote ? "warning" : "success", detail: [`${slug}#${pr.number} · ${label}`, r.branchNote].filter(Boolean).join("\n") });
       return true;
     });
 
@@ -95,10 +100,12 @@ export const PrWrite = memo(function PrWrite({ pr, d, target, repo, onDone }: { 
             {METHODS.map((m) => <option key={m.v} value={m.v}>{m.label}</option>)}
           </select>
           <label>
-            <input type="checkbox" checked={del} onChange={(e) => setDel(e.target.checked)} disabled={busy} />
+            <input type="checkbox" checked={delOn} onChange={(e) => setDel(e.target.checked)} disabled={busy || fork} />
             {t("prr.w.delBranch")}
           </label>
+          {fork && <span className="hint" role="status">{t("prr.w.delFork")}</span>}
           <span className="prr-write-gap" />
+          {!mergeBlock && d.mergeable === "UNKNOWN" && <span className="hint" role="status">{t("prr.w.computing")}</span>}
           {mergeBlock && <span className="hint is-warn" role="status">{mergeBlock}</span>}
           <button className="primary" disabled={busy || !!mergeBlock} title={mergeBlock ?? undefined} onClick={merge}>{t("prr.w.merge")}</button>
         </div>

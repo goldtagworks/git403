@@ -188,7 +188,7 @@ export interface PrTimelineItem { kind: "commit" | "review" | "comment"; author:
 export interface PrThread { path: string; line: number | null; resolved: boolean; comments: { author: string; avatar?: string; body: string; at: string }[] }
 export interface PrDetail {
   body: string; mergeable: "MERGEABLE" | "CONFLICTING" | "UNKNOWN"; ci: "SUCCESS" | "FAILURE" | "PENDING" | null; approvals: number; requiredApprovals: number | null;
-  unresolvedThreads: number; files: number; additions: number; deletions: number; baseSha: string; headSha: string; timeline: PrTimelineItem[]; reviewThreads: PrThread[];
+  unresolvedThreads: number; files: number; additions: number; deletions: number; baseSha: string; headSha: string; /** head가 포크(다른 저장소)인가. 모르면 없음 */ crossRepo?: boolean | null; timeline: PrTimelineItem[]; reviewThreads: PrThread[];
 }
 
 /** ~/.ssh의 공개키 (Rust ssh.rs). 비공개키 내용은 오지 않는다 */

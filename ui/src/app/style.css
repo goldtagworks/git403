@@ -1092,7 +1092,7 @@ html[data-big] .ib-canvases { grid-template-columns: repeat(auto-fit, minmax(min
 .prr-write-row label { display: inline-flex; align-items: center; gap: 4px; }
 .prr-write-gap { flex: 1; }
 .prr-merge { border-top: 1px solid var(--border); padding-top: 8px; }
-.prr-write .hint.is-warn { color: var(--warn); }
+.prr-write .hint.is-warn { padding: 2px 8px; border-left: 3px solid var(--warn); border-radius: 4px; background: color-mix(in srgb, var(--warn) 14%, transparent); }
 .prr-by { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
 .prr-by .prr-av { width: 30px; height: 30px; font-size: 11px; }
 .hint { color: var(--muted); font-size: 12px; }

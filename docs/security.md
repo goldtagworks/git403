@@ -115,8 +115,10 @@ AI가 실행하는 git과 사용자·다른 창·VS Code 확장·mcp·자동 작
 - **백엔드가 강제한다**: UI 검사는 믿지 않는다. 머지 방식·리뷰 이벤트는 serde enum 허용 목록(`MergeMethod`·`ReviewEvent`), PR 번호는 1..=i32::MAX(음수·0·거대 값 거절), owner·name은 `[A-Za-z0-9._-]`만(경로 이동·쿼리 주입 방지), 본문은 65536자 이하·NUL 금지(변경 요청·코멘트는 공백만이면 거절).
 - **인자 주입 없음**: gh CLI를 쓰지 않고 GitHub REST JSON 본문으로만 보낸다. `--body-file`처럼 보이는 본문도 문자열 그대로 들어간다.
 - **머지 전 상태는 백엔드가 다시 확인**: 열림·미머지·초안 아님·충돌 아님이 아니면 PUT 전에 거절. `sha`로 확인한 head를 고정해 그 사이 푸시된 코드를 머지하지 않는다. 원격 브랜치 삭제는 저장소 불신 입력(`head.ref`)을 URL에 쓰므로 구성요소별 인코딩 + `.`·`..`·빈 구성요소 거절, 포크 브랜치·기본 브랜치는 지우지 않는다.
+- **머지 head 고정**: `pr_merge`는 `expectedHeadSha`(화면이 본 head, 소문자 16진 40·64자, 필수)를 받아 형식이 틀리면 네트워크 전에, GET의 head와 다르면 PUT 전에 거절하고 PUT `sha`로 그 값을 쓴다. 기본 브랜치를 모르면(빈 값) 브랜치를 지우지 않는다(`keep_branch`).
+- **토큰은 같은 호스트로만**: `pr_auth`가 `account.host`·`repo.host`를 정규화(소문자·끝 슬래시·`https://` 제거)해 같을 때만 토큰(저장소 연결 gh·키체인·gh)을 쓰고, 다르면 `hosting.hostMismatch`. `http://`·경로·`@`·`?`·공백이 든 호스트는 거절(`hosting.insecureHost`/`hostMismatch`). 요청 주소는 정규화한 호스트로 만든다. 이 경로는 PR 읽기 IPC(`pr_inbox`·`pr_detail`·`pr_review_submit`)도 같이 탄다. 시험: `backend::hosting::tests::{host_is_normalized_and_http_refused, pr_auth_binds_token_to_the_repo_host}`, 실제 앱 E2E "PR 쓰기 IPC"의 호스트 거절.
 - **AI 차례 쓰기 가드**: 세 명령은 `repo_gate`에서 쓰기로 분류되어(목록에 없으면 쓰기) `localRepo`가 AI가 쓰는 저장소를 가리키면 `aiChat.repoBusy`. 시험: `repo_gate::WRITES`·`ai_chat` 우회 시험의 PR 명령 목록.
-- 시험: `pr_write::tests`(허용 목록 우회 문자열, 옵션처럼 보이는 본문이 JSON 그대로 전송, 번호·저장소 경계, 충돌·닫힘·초안 거절 시 PUT 전 중단).
+- 시험: `pr_write::tests`(허용 목록 우회 문자열, 옵션처럼 보이는 본문이 JSON 그대로 전송, 번호·저장소 경계, 충돌·닫힘·초안 거절 시 PUT 전 중단, `merge_pins_expected_head`, `branch_is_kept_when_unsure`).
 
 ## 검증 (보안에 닿는 변경마다 필수)
 

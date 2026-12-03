@@ -229,7 +229,7 @@ const defaultInbox: InboxPr[] = [
 const withActivity = (l: InboxPr[], on: boolean): InboxPr[] => l.map((p) => (on ? { ...p, activity: (window as any).__activity?.[p.number] ?? [{ kind: "commented", actor: p.author, at: p.updatedAt }], activityTotal: 1 } : p));
 const defaultDetail = (n: number): PrDetail => ({
   body: "다크 모드에서 설정 화면의 셀 배경과 글자 색이 시스템 색과 달라 보이던 것을 색 토큰으로 맞췄습니다.\n\n- 셀 배경\n- 구분선",
-  mergeable: "MERGEABLE", ci: "SUCCESS", approvals: n === 128 ? 1 : 0, requiredApprovals: 2, unresolvedThreads: n === 128 ? 1 : 0, files: 4, additions: 48, deletions: 21, baseSha: "base123456789", headSha: `a${n}b2c3d4e5f6`,
+  mergeable: "MERGEABLE", ci: "SUCCESS", approvals: n === 128 ? 1 : 0, requiredApprovals: 2, unresolvedThreads: n === 128 ? 1 : 0, files: 4, additions: 48, deletions: 21, baseSha: "base123456789", headSha: `a${n}b2c3d4e5f6`, crossRepo: false,
   timeline: [
     { kind: "commit", author: "Alex", at: ago(26), sha: "930b8b1aa", body: "다크 모드 색 토큰 정리" },
     { kind: "review", author: "you", at: ago(23), state: "CHANGES_REQUESTED", body: "구분선 색도 다크 모드에서 한 번 봐 주세요. 지금은 흰 줄처럼 보여요." },
@@ -952,7 +952,7 @@ function handle(cmd: string, args: any): any {
     // 머지는 __prDetail[n].mergeable === "CONFLICTING"이거나 이미 머지·닫힘(__prMerged[n]·__inbox state)이면 거절, 성공하면 __prMerged[n]에 기록
     if (cmd === "pr_comment" || cmd === "pr_review" || cmd === "pr_merge") {
       const w = window as any;
-      const a = args as { number: number; body?: string; event?: string; method?: string; deleteBranch?: boolean };
+      const a = args as { number: number; body?: string; event?: string; method?: string; deleteBranch?: boolean; expectedHeadSha?: string };
       gitCalls.push([cmd, JSON.stringify(args)]);
       const rej = (m: string) => Promise.reject(m);
       if (!Number.isInteger(a.number) || a.number < 1 || a.number > 2147483647) return rej(`Request rejected: number`);
@@ -965,14 +965,17 @@ function handle(cmd: string, args: any): any {
         const row = (w.__inbox ?? defaultInbox).find((p: InboxPr) => p.number === a.number);
         if (w.__prMerged?.[a.number] || (row?.state && row.state !== "OPEN")) return rej(`Request rejected: pull request is not open`);
         if (row?.draft) return rej(`Request rejected: pull request is a draft`);
-        if (({ ...defaultDetail(a.number), ...(w.__prDetail?.[a.number] ?? {}) }).mergeable === "CONFLICTING") return rej(`Request rejected: pull request has merge conflicts`);
+        const det = { ...defaultDetail(a.number), ...(w.__prDetail?.[a.number] ?? {}) };
+        if (det.mergeable === "CONFLICTING") return rej(`Request rejected: pull request has merge conflicts`);
+        if (typeof a.expectedHeadSha !== "string" || !a.expectedHeadSha) return rej(`Request rejected: expected head sha`);
+        if (a.expectedHeadSha !== det.headSha) return rej(`Request rejected: pull request head changed; reload and try again`);
       }
       return new Promise((resolve, reject) =>
         setTimeout(() => {
           if (w.__prWriteFail) return reject(w.__prWriteFail);
           if (cmd === "pr_merge") {
             (w.__prMerged ??= {})[a.number] = a.method;
-            resolve({ sha: "c0ffee0123456789abcdef0123456789abcdef01", branchDeleted: a.deleteBranch === true, branchNote: null });
+            resolve({ sha: "c0ffee0123456789abcdef0123456789abcdef01", branchDeleted: a.deleteBranch === true && ((w.__prDetail?.[a.number] ?? {}).crossRepo ?? false) !== true, branchNote: null });
           } else resolve(`https://github.com/demo/git403/pull/${a.number}#${cmd === "pr_comment" ? "issuecomment-9002" : "pullrequestreview-9003"}`);
         }, w.__slowPrWrite ?? 0),
       );

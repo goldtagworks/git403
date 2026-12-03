@@ -100,6 +100,11 @@ pub async fn pr_review(a: &Account, token: &str, repo: &RemoteRepo, number: u64,
     send(b).await?["html_url"].as_str().map(String::from).ok_or(Error::BadResponse)
 }
 
+/// 커밋 id: 40자(sha1) 또는 64자(sha256) 소문자 16진
+fn is_sha(s: &str) -> bool {
+    matches!(s.len(), 40 | 64) && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 /// 머지 직전 PR 상태 판정(순수). 열림·미머지·초안 아님·충돌 아님이어야 한다. 반환: (head sha, head 브랜치, 같은 저장소 브랜치인가, 기본 브랜치)
 /// `mergeable`이 null이면 GitHub이 아직 계산 중이라 `Ok(None)`.
 fn precheck(v: &Value) -> Result<Option<(String, String, bool, String)>> {
@@ -115,7 +120,7 @@ fn precheck(v: &Value) -> Result<Option<(String, String, bool, String)>> {
     if v["mergeable"].is_null() {
         return Ok(None);
     }
-    let sha = v["head"]["sha"].as_str().filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit())).ok_or(Error::BadResponse)?;
+    let sha = v["head"]["sha"].as_str().filter(|s| is_sha(s)).ok_or(Error::BadResponse)?;
     let head_repo = v["head"]["repo"]["full_name"].as_str();
     let same = head_repo.is_some() && head_repo == v["base"]["repo"]["full_name"].as_str();
     Ok(Some((sha.into(), v["head"]["ref"].as_str().unwrap_or_default().into(), same, v["base"]["repo"]["default_branch"].as_str().unwrap_or_default().into())))
@@ -126,13 +131,30 @@ fn deletable(branch: &str) -> bool {
     !branch.is_empty() && branch.split('/').all(|s| !s.is_empty() && s != "." && s != "..")
 }
 
+/// 브랜치를 지우지 않는 이유(지워도 되면 None). 기본 브랜치를 모르면(빈 값) 같은 이름일 수 있어 지우지 않는다.
+fn keep_branch(same_repo: bool, head_ref: &str, default_branch: &str) -> Option<&'static str> {
+    if !same_repo {
+        Some("fork branch")
+    } else if default_branch.is_empty() {
+        Some("default branch unknown")
+    } else if head_ref == default_branch || !deletable(head_ref) {
+        Some("protected branch name")
+    } else {
+        None
+    }
+}
+
 /// 머지: `GET /pulls/{n}`로 상태를 다시 확인(열림·초안 아님·충돌 아님, 계산 중이면 몇 번 기다림) →
 /// `PUT /pulls/{n}/merge {merge_method, sha}`(`sha` = 확인한 head, 그 사이 푸시가 있으면 GitHub이 409로 거절) →
+/// `expected_head` = 사용자가 화면에서 본 head sha(소문자 16진 40·64자). GET 결과의 head와 다르면 거절(화면을 본 뒤 푸시된 코드를 머지하지 않는다).
 /// `delete_branch`면 같은 저장소의 head 브랜치만(포크·기본 브랜치는 지우지 않음) `DELETE /git/refs/heads/{branch}`.
-pub async fn pr_merge(a: &Account, token: &str, repo: &RemoteRepo, number: u64, method: MergeMethod, delete_branch: bool) -> Result<MergeResult> {
+pub async fn pr_merge(a: &Account, token: &str, repo: &RemoteRepo, number: u64, method: MergeMethod, delete_branch: bool, expected_head: &str) -> Result<MergeResult> {
     github(a)?;
     check_number(number)?;
     check_repo(repo)?;
+    if !is_sha(expected_head) {
+        return Err(bad("expected head sha"));
+    }
     let (o, n) = (&repo.owner, &repo.name);
     let mut checked = None;
     for i in 0..4 {
@@ -141,6 +163,9 @@ pub async fn pr_merge(a: &Account, token: &str, repo: &RemoteRepo, number: u64, 
         }
         let v = send(req(a, token, Method::GET, &format!("/repos/{o}/{n}/pulls/{number}"))).await?;
         if let Some(c) = precheck(&v)? {
+            if c.0 != expected_head {
+                return Err(bad("pull request head changed; reload and try again"));
+            }
             checked = Some(c);
             break;
         }
@@ -153,10 +178,8 @@ pub async fn pr_merge(a: &Account, token: &str, repo: &RemoteRepo, number: u64, 
     let merged = v["sha"].as_str().unwrap_or_default().to_string();
     let (branch_deleted, branch_note) = if !delete_branch {
         (false, None)
-    } else if !same_repo {
-        (false, Some("fork branch".to_string()))
-    } else if head_ref == default_branch || !deletable(&head_ref) {
-        (false, Some("protected branch name".to_string()))
+    } else if let Some(why) = keep_branch(same_repo, &head_ref, &default_branch) {
+        (false, Some(why.to_string()))
     } else {
         let path = head_ref.split('/').map(|s| urlencoding::encode(s).into_owned()).collect::<Vec<_>>().join("/");
         match send(req(a, token, Method::DELETE, &format!("/repos/{o}/{n}/git/refs/heads/{path}"))).await {
@@ -266,13 +289,37 @@ mod tests {
     async fn merge_refuses_bad_state_before_put() {
         // 충돌 PR: GET 한 번만 하고 거절(PUT 서버가 없어도 Rejected)
         let (host, h) = mock(200, &pr(json!({"mergeable": false})).to_string()).await;
-        let e = pr_merge(&acct(&host), "tok", &repo(), 5, MergeMethod::Squash, true).await.unwrap_err();
+        let e = pr_merge(&acct(&host), "tok", &repo(), 5, MergeMethod::Squash, true, SHA).await.unwrap_err();
         assert!(matches!(e, Error::Rejected(m) if m.contains("conflicts")));
         assert!(h.await.unwrap().starts_with("GET /api/v3/repos/o/r/pulls/5 "));
         let (host, _h) = mock(200, &pr(json!({"state": "closed"})).to_string()).await;
-        assert!(matches!(pr_merge(&acct(&host), "tok", &repo(), 5, MergeMethod::Merge, false).await, Err(Error::Rejected(_))));
+        assert!(matches!(pr_merge(&acct(&host), "tok", &repo(), 5, MergeMethod::Merge, false, SHA).await, Err(Error::Rejected(_))));
         let a = acct("http://127.0.0.1:1");
-        assert!(matches!(pr_merge(&a, "t", &repo(), 0, MergeMethod::Merge, false).await, Err(Error::Rejected(_))));
-        assert!(matches!(pr_merge(&a, "t", &repo(), 1 << 40, MergeMethod::Merge, false).await, Err(Error::Rejected(_))));
+        assert!(matches!(pr_merge(&a, "t", &repo(), 0, MergeMethod::Merge, false, SHA).await, Err(Error::Rejected(_))));
+        assert!(matches!(pr_merge(&a, "t", &repo(), 1 << 40, MergeMethod::Merge, false, SHA).await, Err(Error::Rejected(_))));
+    }
+
+    /// head 고정: 형식이 틀리면 네트워크 전에, 화면이 본 head와 GET의 head가 다르면 PUT 전에 거절
+    #[tokio::test]
+    async fn merge_pins_expected_head() {
+        let a = acct("http://127.0.0.1:1");
+        for bad in ["", "abc", &SHA.to_uppercase(), &SHA[..39], &format!("{SHA}0"), "g123456789abcdef0123456789abcdef01234567", "--force"] {
+            assert!(matches!(pr_merge(&a, "t", &repo(), 1, MergeMethod::Merge, false, bad).await, Err(Error::Rejected(m)) if m.contains("expected head")), "{bad}");
+        }
+        assert!(is_sha(&"a".repeat(64)) && !is_sha(&"a".repeat(41)));
+        let other = "fedcba9876543210fedcba9876543210fedcba98";
+        let (host, h) = mock(200, &pr(json!({})).to_string()).await;
+        let e = pr_merge(&acct(&host), "tok", &repo(), 5, MergeMethod::Merge, false, other).await.unwrap_err();
+        assert!(matches!(e, Error::Rejected(m) if m.contains("head changed")));
+        assert!(h.await.unwrap().starts_with("GET "));
+    }
+
+    #[test]
+    fn branch_is_kept_when_unsure() {
+        assert_eq!(keep_branch(false, "f", "main"), Some("fork branch"));
+        assert_eq!(keep_branch(true, "f", ""), Some("default branch unknown"));
+        assert_eq!(keep_branch(true, "main", "main"), Some("protected branch name"));
+        assert_eq!(keep_branch(true, "a/../b", "main"), Some("protected branch name"));
+        assert_eq!(keep_branch(true, "feat", "main"), None);
     }
 }

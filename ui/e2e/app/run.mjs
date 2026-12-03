@@ -660,31 +660,44 @@ try {
 
   await step("PR 쓰기 IPC(진짜 백엔드, 네트워크 없이): 잘못된 방식·이벤트·번호(0·음수·i32 초과·문자열)·본문·owner/name은 요청을 보내기 전에 거절된다", async () => {
     const R = { host: "github.com", owner: "e2e-owner", name: "e2e-repo" };
+    const HEAD = "0123456789abcdef0123456789abcdef01234567";
     const inv = (cmd, args) => js(`try { return { ok: await window.__TAURI_INTERNALS__.invoke(${JSON.stringify(cmd)}, ${JSON.stringify({ account: null, repo: R, number: 1, ...args })}) }; } catch (e) { return { err: String(e) }; }`);
     // 인자 해석 단계(토큰·네트워크보다 앞): 어떤 환경에서도 같은 인자 오류
     for (const [what, cmd, args, field] of [
-      ["머지 방식 fast-forward", "pr_merge", { method: "fast-forward", deleteBranch: false }, "method"],
-      ["머지 방식 대문자", "pr_merge", { method: "MERGE", deleteBranch: false }, "method"],
-      ["머지 방식 옵션처럼", "pr_merge", { method: "--squash", deleteBranch: false }, "method"],
+      ["머지 방식 fast-forward", "pr_merge", { method: "fast-forward", deleteBranch: false, expectedHeadSha: HEAD }, "method"],
+      ["머지 방식 대문자", "pr_merge", { method: "MERGE", deleteBranch: false, expectedHeadSha: HEAD }, "method"],
+      ["머지 방식 옵션처럼", "pr_merge", { method: "--squash", deleteBranch: false, expectedHeadSha: HEAD }, "method"],
       ["리뷰 이벤트 소문자", "pr_review", { event: "approve", body: "" }, "event"],
       ["리뷰 이벤트 PENDING", "pr_review", { event: "PENDING", body: "x" }, "event"],
       ["번호 음수", "pr_comment", { number: -1, body: "x" }, "number"],
-      ["번호 문자열", "pr_merge", { number: "1; rm", method: "merge", deleteBranch: false }, "number"],
+      ["번호 문자열", "pr_merge", { number: "1; rm", method: "merge", deleteBranch: false, expectedHeadSha: HEAD }, "number"],
     ]) {
       const r = await inv(cmd, args);
       if (r.ok !== undefined || !String(r.err).includes(field)) throw new Error(`${what}: ${field} 인자 오류여야 함: ${JSON.stringify(r).slice(0, 300)}`);
     }
+    const r0 = await inv("pr_merge", { method: "merge", deleteBranch: false });
+    if (r0.ok !== undefined || !String(r0.err).includes("expectedHeadSha")) throw new Error(`expectedHeadSha 누락은 인자 오류여야 함: ${JSON.stringify(r0).slice(0, 300)}`);
+    // 호스트 바인딩: 계정 호스트가 저장소 호스트와 다르거나(대소문자·접미사 변형 포함)·http면 토큰·네트워크 전에 거절
+    for (const [what, host, repoHost] of [["다른 호스트", "evil.example", R.host], ["접미사 변형", `${R.host}.evil.example`, R.host], ["http", `http://${R.host}`, R.host], ["저장소 쪽 http", R.host, `http://${R.host}`]]) {
+      for (const cmd of ["pr_detail", "pr_comment", "pr_merge"]) {
+        const r = await inv(cmd, { account: { provider: "github", host, username: "x" }, repo: { ...R, host: repoHost }, body: "x", method: "merge", deleteBranch: false, expectedHeadSha: HEAD });
+        if (r.ok !== undefined || !/hosting\.hostMismatch|hosting\.insecureHost/.test(String(r.err))) throw new Error(`${what}/${cmd}: 호스트 거절이어야 함: ${JSON.stringify(r).slice(0, 300)}`);
+      }
+    }
     // 값 검증 단계: 이 PC에 토큰이 없으면 hosting.noToken, 있으면 "Request rejected" — 어느 쪽이든 GitHub에는 아무것도 보내지 않고 거절
     const rejected = (r) => r.ok === undefined && /Request rejected|hosting\.noToken|noSavedToken/.test(String(r.err));
     for (const [what, cmd, args] of [
-      ["번호 0", "pr_merge", { number: 0, method: "merge", deleteBranch: false }],
+      ["번호 0", "pr_merge", { number: 0, method: "merge", deleteBranch: false, expectedHeadSha: HEAD }],
+      ["head sha 형식 오류", "pr_merge", { method: "merge", deleteBranch: false, expectedHeadSha: "--force" }],
+      ["head sha 대문자", "pr_merge", { method: "merge", deleteBranch: false, expectedHeadSha: HEAD.toUpperCase() }],
+      ["head sha 짧음", "pr_merge", { method: "merge", deleteBranch: false, expectedHeadSha: "abc" }],
       ["번호 i32 초과", "pr_comment", { number: 2147483648, body: "x" }],
       ["빈 본문 코멘트", "pr_comment", { body: "  \n" }],
       ["변경 요청 빈 본문", "pr_review", { event: "REQUEST_CHANGES", body: "" }],
       ["코멘트 리뷰 빈 본문", "pr_review", { event: "COMMENT", body: " " }],
       ["본문 NUL", "pr_comment", { body: "a\u0000b" }],
       ["본문 65537자", "pr_comment", { body: "가".repeat(65537) }],
-      ["owner에 ..", "pr_merge", { repo: { ...R, owner: ".." }, method: "merge", deleteBranch: false }],
+      ["owner에 ..", "pr_merge", { repo: { ...R, owner: ".." }, method: "merge", deleteBranch: false, expectedHeadSha: HEAD }],
       ["name에 슬래시", "pr_comment", { repo: { ...R, name: "a/b" }, body: "x" }],
     ]) {
       const r = await inv(cmd, args);

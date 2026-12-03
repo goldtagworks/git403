@@ -94,6 +94,8 @@ pub struct PrDetail {
     pub deletions: u64,
     pub base_sha: String,
     pub head_sha: String,
+    /// head가 다른 저장소(포크)인가. 모르면 None
+    pub cross_repo: Option<bool>,
     pub timeline: Vec<TimelineItem>,
     pub review_threads: Vec<ReviewThread>,
 }
@@ -252,7 +254,7 @@ fn parse_inbox(d: &Value, me: Option<&str>) -> Result<Vec<InboxPr>> {
         .collect())
 }
 
-const DETAIL: &str = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){body mergeable changedFiles additions deletions baseRefOid headRefOid baseRef{branchProtectionRule{requiredApprovingReviewCount}} commits(last:1){nodes{commit{statusCheckRollup{state}}}} latestReviews(first:50){nodes{state}} reviewThreads(first:100){nodes{isResolved path line comments(first:50){nodes{author{login avatarUrl} body createdAt}}}} timelineItems(first:100,itemTypes:[PULL_REQUEST_COMMIT,PULL_REQUEST_REVIEW,ISSUE_COMMENT]){nodes{__typename ... on PullRequestCommit{commit{oid committedDate messageHeadline author{user{login avatarUrl} name}}} ... on PullRequestReview{author{login avatarUrl} submittedAt state body} ... on IssueComment{author{login avatarUrl} createdAt body}}}}}}";
+const DETAIL: &str = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){body mergeable isCrossRepository changedFiles additions deletions baseRefOid headRefOid baseRef{branchProtectionRule{requiredApprovingReviewCount}} commits(last:1){nodes{commit{statusCheckRollup{state}}}} latestReviews(first:50){nodes{state}} reviewThreads(first:100){nodes{isResolved path line comments(first:50){nodes{author{login avatarUrl} body createdAt}}}} timelineItems(first:100,itemTypes:[PULL_REQUEST_COMMIT,PULL_REQUEST_REVIEW,ISSUE_COMMENT]){nodes{__typename ... on PullRequestCommit{commit{oid committedDate messageHeadline author{user{login avatarUrl} name}}} ... on PullRequestReview{author{login avatarUrl} submittedAt state body} ... on IssueComment{author{login avatarUrl} createdAt body}}}}}}";
 
 /// PR 한 건의 개요·CI·타임라인·리뷰 스레드.
 pub async fn pr_detail(a: &Account, token: &str, repo: &RemoteRepo, number: u64) -> Result<PrDetail> {
@@ -320,6 +322,7 @@ fn parse_detail(d: &Value) -> Result<PrDetail> {
         deletions: p["deletions"].as_u64().unwrap_or(0),
         base_sha: s(&p["baseRefOid"]),
         head_sha: s(&p["headRefOid"]),
+        cross_repo: p["isCrossRepository"].as_bool(),
         timeline,
         review_threads,
     })
@@ -434,7 +437,7 @@ mod tests {
         assert!(raw.contains("\"states\":[\"OPEN\"]") && raw.contains("\"first\":100") && raw.contains("\"activity\":false"));
     }
 
-    const DETAIL_JSON: &str = r#"{"data":{"repository":{"pullRequest":{"body":"본문","mergeable":"CONFLICTING","changedFiles":4,"additions":10,"deletions":2,
+    const DETAIL_JSON: &str = r#"{"data":{"repository":{"pullRequest":{"body":"본문","mergeable":"CONFLICTING","isCrossRepository":true,"changedFiles":4,"additions":10,"deletions":2,
       "baseRefOid":"b0","headRefOid":"h0","baseRef":{"branchProtectionRule":{"requiredApprovingReviewCount":2}},
       "commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"ERROR"}}}]},
       "latestReviews":{"nodes":[{"state":"APPROVED"},{"state":"COMMENTED"}]},
@@ -455,6 +458,7 @@ mod tests {
         assert!(h.await.unwrap().contains("\"number\":9"));
         assert_eq!((d.mergeable.as_str(), d.ci.as_deref(), d.approvals, d.required_approvals), ("CONFLICTING", Some("FAILURE"), 1, Some(2)));
         assert_eq!((d.unresolved_threads, d.files, d.base_sha.as_str(), d.head_sha.as_str()), (2, 4, "b0", "h0"));
+        assert_eq!(d.cross_repo, Some(true));
         assert_eq!(d.review_threads[0].line, Some(7));
         assert_eq!(d.review_threads[1].line, None);
         assert!(d.timeline.iter().any(|t| t.author == "c1" && t.avatar == "av1"));

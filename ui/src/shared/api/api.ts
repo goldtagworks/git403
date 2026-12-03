@@ -134,9 +134,9 @@ export const api = {
   /** 리뷰 제출(줄 코멘트 없음). REQUEST_CHANGES·COMMENT는 본문 필수, APPROVE는 선택. 리뷰 URL을 돌려준다 */
   prReview: (account: HostAccount | null, repo: RemoteRepo, number: number, event: PrReviewEvent, body: string, localRepo?: string) =>
     invoke<string>("pr_review", { account, repo, number, event, body, ...lr(localRepo) }),
-  /** 머지. 열림·초안 아님·충돌 아님은 백엔드가 다시 확인해 아니면 거절. deleteBranch = 같은 저장소의 원격 head 브랜치 삭제(포크·기본 브랜치는 안 지우고 branchNote로 알림) */
-  prMerge: (account: HostAccount | null, repo: RemoteRepo, number: number, method: PrMergeMethod, deleteBranch: boolean, localRepo?: string) =>
-    invoke<PrMergeResult>("pr_merge", { account, repo, number, method, deleteBranch, ...lr(localRepo) }),
+  /** 머지. 열림·초안 아님·충돌 아님은 백엔드가 다시 확인해 아니면 거절. expectedHeadSha = 화면이 본 head(소문자 16진 40·64자, 다르면 거절). deleteBranch = 같은 저장소의 원격 head 브랜치 삭제(포크·기본 브랜치는 안 지우고 branchNote로 알림) */
+  prMerge: (account: HostAccount | null, repo: RemoteRepo, number: number, method: PrMergeMethod, deleteBranch: boolean, expectedHeadSha: string, localRepo?: string) =>
+    invoke<PrMergeResult>("pr_merge", { account, repo, number, method, deleteBranch, expectedHeadSha, ...lr(localRepo) }),
   prWebUrl: (provider: HostProvider, repo: RemoteRepo, head: string, base: string) => invoke<string>("pr_web_url", { provider, repo, head, base }),
   commitWebUrl: (provider: HostProvider, repo: RemoteRepo, sha: string) => invoke<string>("commit_web_url", { provider, repo, sha }),
   /** AI 방식 감지 결과·설정. 키 값은 돌아오지 않는다 */

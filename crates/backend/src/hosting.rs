@@ -64,7 +64,14 @@ impl Hosting {
     /// PR 조회용 토큰: 연결된 계정(키체인) → 없으면 `gh auth token --hostname <host>`(저장하지 않음).
     /// 계정이 없으면(None) 원격 host로 GitHub 계정을 대신 만든다.
     pub(crate) async fn pr_auth(&self, account: Option<Account>, repo: &RemoteRepo, path: Option<&str>, bound: Option<String>) -> Res<(Account, String)> {
-        let acct = account.clone().unwrap_or_else(|| Account { provider: Provider::GitHub, host: repo.host.clone(), username: String::new() });
+        // 토큰은 요청 주소(account.host)와 토큰 출처(저장소 연결·gh: repo.host)가 같은 호스트일 때만 쓴다. 정규화 후 비교, http는 거절.
+        let host = norm_host(&repo.host)?;
+        if let Some(a) = &account {
+            if norm_host(&a.host)? != host {
+                return Err(gc_i18n::coded!("hosting.hostMismatch", "The account host does not match the repository host").json());
+            }
+        }
+        let acct = Account { provider: account.as_ref().map_or(Provider::GitHub, |a| a.provider), host: host.clone(), username: account.as_ref().map(|a| a.username.clone()).unwrap_or_default() };
         // 저장소에 연결된 gh 계정 토큰이 있으면 그것이 먼저(사용자가 이 저장소에 쓰기로 고른 계정)
         let stored = match (&account, bound) {
             (_, Some(b)) => Some(b),
@@ -124,9 +131,9 @@ impl Hosting {
     }
 
     /// 머지(상태는 여기서 다시 확인) + 선택적 원격 브랜치 삭제.
-    pub async fn pr_merge(&self, account: Option<Account>, repo: &RemoteRepo, number: u64, method: gc_hosting::MergeMethod, delete_branch: bool, path: Option<&str>, bound: Option<String>) -> Res<gc_hosting::MergeResult> {
+    pub async fn pr_merge(&self, account: Option<Account>, repo: &RemoteRepo, number: u64, method: gc_hosting::MergeMethod, delete_branch: bool, expected_head: &str, path: Option<&str>, bound: Option<String>) -> Res<gc_hosting::MergeResult> {
         let (a, token) = self.pr_auth(account, repo, path, bound).await?;
-        gc_hosting::pr_merge(&a, &token, repo, number, method, delete_branch).await.map_err(|e| e.ipc())
+        gc_hosting::pr_merge(&a, &token, repo, number, method, delete_branch, expected_head).await.map_err(|e| e.ipc())
     }
 
     /// 저장소의 원격 URL → 서비스·owner/name·웹 URL·매칭 계정. 해석 불가한 원격(로컬 경로 등)은 뺀다.
@@ -200,6 +207,18 @@ pub(crate) async fn parsed_remotes(git: &dyn GitBackend, repo: &Path) -> Res<Vec
         .collect())
 }
 
+/// 호스트 정규화: 소문자·끝 `/` 제거·`https://` 접두 제거. `http://`·경로·사용자 정보·공백 등은 거절(토큰을 평문·엉뚱한 곳으로 보내지 않는다).
+pub(crate) fn norm_host(h: &str) -> Res<String> {
+    let t = h.trim();
+    if t.len() >= 7 && t[..7].eq_ignore_ascii_case("http://") {
+        return Err(gc_i18n::coded!("hosting.insecureHost", "Tokens are only sent over https").json());
+    }
+    let t = if t.len() >= 8 && t[..8].eq_ignore_ascii_case("https://") { &t[8..] } else { t };
+    let t = t.trim_end_matches('/').to_ascii_lowercase();
+    let ok = !t.is_empty() && t.len() <= 255 && t.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':' | b'_'));
+    if ok { Ok(t) } else { Err(gc_i18n::coded!("hosting.hostMismatch", "The account host does not match the repository host").json()) }
+}
+
 /// 저장된 토큰이 있으면 그것, 없으면 `gh`(주입). 빈 문자열은 없는 것으로 본다.
 async fn pick_token<F: std::future::Future<Output = Option<String>>>(stored: Option<String>, gh: impl FnOnce() -> F) -> Option<String> {
     match stored.filter(|t| !t.is_empty()) {
@@ -243,5 +262,36 @@ mod tests {
         assert_eq!(pick_token(None, || async { Some("g".into()) }).await.as_deref(), Some("g"));
         assert_eq!(pick_token(Some(String::new()), || async { Some("g".into()) }).await.as_deref(), Some("g"));
         assert_eq!(pick_token(None, || async { None }).await, None);
+    }
+
+    fn acct(host: &str) -> Account {
+        Account { provider: Provider::GitHub, host: host.into(), username: "me".into() }
+    }
+    fn rr(host: &str) -> RemoteRepo {
+        RemoteRepo { host: host.into(), owner: "o".into(), name: "r".into() }
+    }
+
+    #[test]
+    fn host_is_normalized_and_http_refused() {
+        assert_eq!(norm_host("GitHub.COM/").unwrap(), "github.com");
+        assert_eq!(norm_host("HTTPS://Ghe.Example.com:8443//").unwrap(), "ghe.example.com:8443");
+        for bad in ["http://github.com", "HTTP://github.com", "", "https://", "github.com/evil", "a@github.com", "github.com?x", "git hub.com", "github.com\\x", "gi\nthub.com"] {
+            assert!(norm_host(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    /// 토큰(저장소 연결·gh)이 다른 호스트로 가지 않는다: 불일치·http는 네트워크·gh·키체인 전에 거절, 대소문자·슬래시 변형은 같은 호스트로 통과
+    #[tokio::test]
+    async fn pr_auth_binds_token_to_the_repo_host() {
+        let dir = std::env::temp_dir().join("gc-pr-auth-test");
+        let h = Hosting::new(&dir);
+        for (a, r) in [("evil.com", "github.com"), ("github.com.evil.com", "github.com"), ("github.com", "evil.com"), ("api.github.com", "github.com"), ("http://github.com", "github.com"), ("github.com", "http://github.com"), ("https://github.com@evil.com", "github.com"), ("127.0.0.1:1", "github.com")] {
+            let e = h.pr_auth(Some(acct(a)), &rr(r), None, Some("bound-token".into())).await.unwrap_err();
+            assert!(e.contains("hosting.hostMismatch") || e.contains("hosting.insecureHost"), "{a} vs {r}: {e}");
+        }
+        for a in ["GitHub.com", "github.com/", "HTTPS://GITHUB.COM"] {
+            let (got, tok) = h.pr_auth(Some(acct(a)), &rr("github.com"), None, Some("bound-token".into())).await.unwrap();
+            assert_eq!((got.host.as_str(), tok.as_str()), ("github.com", "bound-token"));
+        }
     }
 }

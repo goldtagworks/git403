@@ -404,13 +404,14 @@ impl Backend {
                 let bound = self.gh_bound_token(a.get::<Option<PathBuf>>("localRepo")?.as_deref(), &repo).await?;
                 json(self.hosting.pr_review(account, &repo, number, event, &body, self.path_env(), bound).await?)
             }
-            // method = merge|squash|rebase, deleteBranch 생략 = false → {sha, branchDeleted, branchNote}
+            // method = merge|squash|rebase, deleteBranch 생략 = false, expectedHeadSha = 화면이 본 head(필수, 소문자 16진 40·64자) → {sha, branchDeleted, branchNote}
             "pr_merge" => {
                 let (account, repo, number) = (a.get::<Option<Account>>("account")?, a.get::<RemoteRepo>("repo")?, a.get::<u64>("number")?);
                 let method = a.get::<gc_hosting::MergeMethod>("method")?;
                 let delete_branch = a.get::<Option<bool>>("deleteBranch")?.unwrap_or(false);
+                let expected_head = a.get::<String>("expectedHeadSha")?;
                 let bound = self.gh_bound_token(a.get::<Option<PathBuf>>("localRepo")?.as_deref(), &repo).await?;
-                json(self.hosting.pr_merge(account, &repo, number, method, delete_branch, self.path_env(), bound).await?)
+                json(self.hosting.pr_merge(account, &repo, number, method, delete_branch, &expected_head, self.path_env(), bound).await?)
             }
             // ---- gh(GitHub CLI) 계정: 표시·전환·저장소 연결 (docs/reuse.md gh 절) ----
             "gh_accounts" => json(self.gh_accounts(a.get::<Option<String>>("host")?).await?),
