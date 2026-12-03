@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.9
+
+- Pull requests: post comments, submit reviews (approve, request changes, comment) and merge (merge, squash, rebase, optional branch delete) without leaving the app. Merges are pinned to the commit you reviewed.
+- Graph: the checked-out branch always keeps the leftmost lane.
+- Quick Pull keeps local changes: stash, pull, restore and drop the stash (the stash is kept if restoring conflicts).
+- PR comment and Markdown reader uses the full width when enlarged.
+- Security: GitHub tokens are only sent over https to the repository's own host.
+
 ## 1.0.8
 
 - jj (Jujutsu) mode: switch between git and jj views with change IDs, the working-copy commit (@) and conflict badges. new, describe, edit, squash, abandon from the context menu, squash/split in the changes view, operation log with undo, bookmarks.
