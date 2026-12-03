@@ -20,9 +20,23 @@ pub(crate) fn layout_with_head<'a>(nodes: impl IntoIterator<Item = Node<'a>>, he
         next_color = next_color.wrapping_add(1);
         c
     };
-    if let Some(h) = head.filter(|h| nodes.first().is_some_and(|n| n.id != *h) && nodes.iter().any(|n| n.id == *h)) {
-        lanes.push(Some(Slot { expect: h.to_owned(), color: fresh_color(), ghost: true }));
+    let head = head.filter(|h| nodes.iter().any(|n| n.id == *h));
+    let reserved = usize::from(head.is_some());
+    if let Some(h) = head {
+        lanes.push(if nodes[0].id != h { Some(Slot { expect: h.to_owned(), color: fresh_color(), ghost: true }) } else { None });
     }
+    let free = |lanes: &mut Vec<Option<Slot>>| {
+        while lanes.len() < reserved {
+            lanes.push(None);
+        }
+        match lanes[reserved..].iter().position(Option::is_none) {
+            Some(i) => reserved + i,
+            None => {
+                lanes.push(None);
+                lanes.len() - 1
+            }
+        }
+    };
 
     for node in nodes {
         // 1. 이 커밋을 기다리던 레인들. 첫 번째가 노드 위치, 나머지는 여기로 합류한다.
@@ -37,10 +51,7 @@ pub(crate) fn layout_with_head<'a>(nodes: impl IntoIterator<Item = Node<'a>>, he
             Some(&i) => (i, lanes[i].as_ref().unwrap().color),
             None => {
                 // 브랜치 끝(아무도 기다리지 않던 커밋): 빈 레인을 쓰거나 새로 만든다.
-                let i = lanes.iter().position(Option::is_none).unwrap_or_else(|| {
-                    lanes.push(None);
-                    lanes.len() - 1
-                });
+                let i = if head == Some(node.id) { 0 } else { free(&mut lanes) };
                 (i, fresh_color())
             }
         };
@@ -78,10 +89,7 @@ pub(crate) fn layout_with_head<'a>(nodes: impl IntoIterator<Item = Node<'a>>, he
             let (i, c) = if k == 0 {
                 (lane, color)
             } else {
-                let i = lanes.iter().position(Option::is_none).unwrap_or_else(|| {
-                    lanes.push(None);
-                    lanes.len() - 1
-                });
+                let i = free(&mut lanes);
                 (i, fresh_color())
             };
             lanes[i] = Some(Slot { expect: parent.clone(), color: c, ghost: false });

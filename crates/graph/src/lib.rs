@@ -61,6 +61,8 @@ struct Slot<'a> {
 struct Lanes<'a> {
     slots: Vec<Option<Slot<'a>>>,
     waiting: HashMap<&'a str, Vec<usize>>,
+    /// 0이면 제한 없음, 1이면 0번 레인은 HEAD 사슬 전용(다른 브랜치가 빈 0번을 차지하지 못함).
+    reserved: usize,
 }
 
 impl<'a> Lanes<'a> {
@@ -93,10 +95,16 @@ impl<'a> Lanes<'a> {
     }
 
     fn free(&mut self) -> usize {
-        self.slots.iter().position(Option::is_none).unwrap_or_else(|| {
+        while self.slots.len() < self.reserved {
             self.slots.push(None);
-            self.slots.len() - 1
-        })
+        }
+        match self.slots[self.reserved..].iter().position(Option::is_none) {
+            Some(i) => self.reserved + i,
+            None => {
+                self.slots.push(None);
+                self.slots.len() - 1
+            }
+        }
     }
 }
 
@@ -104,11 +112,11 @@ pub fn layout<'a>(nodes: impl IntoIterator<Item = Node<'a>>) -> Layout {
     layout_with_head(nodes, None)
 }
 
-/// `head`(현재 체크아웃한 커밋)가 목록에 있으면 0번 레인을 HEAD에 미리 잡아 둔다 (현재 브랜치가 맨 왼쪽).
-/// HEAD보다 위에 오는 다른 브랜치 커밋은 1번 레인부터 쓴다.
+/// `head`(현재 체크아웃한 커밋, detached도 같음)가 목록에 있으면 0번 레인을 HEAD 첫 부모 사슬 전용으로 잡는다 (현재 브랜치가 맨 왼쪽).
+/// 다른 브랜치 커밋은 HEAD 위·아래, 사슬이 끝난 뒤에도 항상 1번 레인부터 쓴다. 목록에 없으면 기존 동작.
 pub fn layout_with_head<'a>(nodes: impl IntoIterator<Item = Node<'a>>, head: Option<&str>) -> Layout {
     let nodes: Vec<Node<'a>> = nodes.into_iter().collect();
-    let mut lanes = Lanes { slots: Vec::new(), waiting: HashMap::new() };
+    let mut lanes = Lanes { slots: Vec::new(), waiting: HashMap::new(), reserved: 0 };
     let mut next_color: u16 = 0;
     let mut out = Layout { rows: Vec::with_capacity(nodes.len()), max_lanes: 0 };
     let mut fresh_color = || {
@@ -116,10 +124,12 @@ pub fn layout_with_head<'a>(nodes: impl IntoIterator<Item = Node<'a>>, head: Opt
         next_color = next_color.wrapping_add(1);
         c
     };
-    if let Some(h) = head.filter(|_| nodes.first().is_some()) {
-        if let Some(hn) = nodes.iter().find(|n| n.id == h).filter(|_| nodes[0].id != h) {
-            lanes.slots.push(None);
-            lanes.set(0, Slot { expect: hn.id, color: fresh_color(), ghost: true });
+    let head = head.filter(|h| nodes.iter().any(|n| n.id == *h));
+    if let Some(h) = head {
+        lanes.reserved = 1;
+        lanes.slots.push(None);
+        if nodes[0].id != h {
+            lanes.set(0, Slot { expect: h, color: fresh_color(), ghost: true });
         }
     }
 
@@ -139,8 +149,8 @@ pub fn layout_with_head<'a>(nodes: impl IntoIterator<Item = Node<'a>>, head: Opt
         let (lane, color) = match waiting.first() {
             Some(&i) => (i, lanes.slots[i].as_ref().unwrap().color),
             None => {
-                // 브랜치 끝(아무도 기다리지 않던 커밋): 빈 레인을 쓰거나 새로 만든다.
-                (lanes.free(), fresh_color())
+                // 브랜치 끝(아무도 기다리지 않던 커밋): 빈 레인을 쓰거나 새로 만든다. 맨 앞 HEAD는 0번.
+                (if head == Some(node.id) { 0 } else { lanes.free() }, fresh_color())
             }
         };
         for &i in &waiting {
@@ -236,6 +246,37 @@ mod tests {
         assert_eq!(l.rows[3].lane, 0);
     }
 
+    fn run_head(spec: &[(&str, &[&str])], head: Option<&str>) -> Layout {
+        let owned: Vec<(String, Vec<String>)> = spec.iter().map(|(i, p)| (i.to_string(), p.iter().map(|x| x.to_string()).collect())).collect();
+        layout_with_head(owned.iter().map(|(id, ps)| Node { id, parents: ps }), head)
+    }
+
+    #[test]
+    fn head_first_parent_chain_stays_in_lane_zero_through_merge() {
+        // o는 가장 최신인 다른 브랜치. h = merge(a, x) 가 HEAD. 첫 부모 사슬 h-a-r 은 0, x는 1.
+        let l = run_head(&[("o", &["r"]), ("h", &["a", "x"]), ("x", &["r"]), ("a", &["r"]), ("r", &[])], Some("h"));
+        let lanes: Vec<u16> = l.rows.iter().map(|r| r.lane).collect();
+        assert_eq!(lanes, vec![1, 0, 2, 0, 0]);
+    }
+
+    #[test]
+    fn lane_zero_is_not_reused_after_head_chain_ends() {
+        // HEAD 사슬(h-r)은 루트 r에서 끝난다. 그 뒤 다른 루트 브랜치 z는 0이 아니라 1.
+        let l = run_head(&[("h", &["r"]), ("r", &[]), ("z", &[])], Some("h"));
+        assert_eq!((l.rows[0].lane, l.rows[1].lane, l.rows[2].lane), (0, 0, 1));
+    }
+
+    #[test]
+    fn head_first_in_list_and_missing_head() {
+        let spec: &[(&str, &[&str])] = &[("h", &["a"]), ("o", &["a"]), ("a", &[])];
+        let l = run_head(spec, Some("h"));
+        assert_eq!((l.rows[0].lane, l.rows[1].lane, l.rows[2].lane), (0, 1, 0));
+        // 목록에 없는 HEAD(detached가 로드 밖, 빈 저장소 등)는 기존 동작과 같다
+        let a = serde_json::to_string(&run_head(spec, Some("nope"))).unwrap();
+        assert_eq!(a, serde_json::to_string(&run_head(spec, None)).unwrap());
+        assert!(run_head(&[], Some("h")).rows.is_empty());
+    }
+
     #[test]
     fn joining_an_existing_lane_keeps_its_line() {
         // x는 레인 1에서 p를 기다린다. 그 뒤 m(레인 0)이 두 번째 부모로 p를 가리키면 레인 1의 세로선이 끊기면 안 된다.
@@ -309,6 +350,26 @@ mod same_as_legacy {
                 (format!("c{i}"), ps)
             })
             .collect()
+    }
+
+    #[test]
+    fn only_head_first_parent_chain_is_lane_zero() {
+        for (n, seed) in [(3_000, 3u64), (2_000, 11)] {
+            let owned = random_history(n, seed);
+            let by_id: HashMap<&str, &Vec<String>> = owned.iter().map(|(i, p)| (i.as_str(), p)).collect();
+            for head in ["c0", "c5", "c40", "c900"] {
+                let l = layout_with_head(owned.iter().map(|(id, ps)| Node { id, parents: ps }), Some(head));
+                let mut chain = std::collections::HashSet::new();
+                let mut cur = Some(head);
+                while let Some(c) = cur {
+                    chain.insert(c);
+                    cur = by_id.get(c).and_then(|p| p.first()).map(|s| s.as_str());
+                }
+                for ((id, _), row) in owned.iter().zip(&l.rows) {
+                    assert_eq!(row.lane == 0, chain.contains(id.as_str()), "n={n} head={head} id={id}");
+                }
+            }
+        }
     }
 
     #[test]
