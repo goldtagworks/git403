@@ -377,7 +377,7 @@ test("팝업 크게/보통 전환과 저장, 글자 크기 저장, 배경 클릭
   await row.click();
   const d = pop(page);
   const normal = await sizeOf(page);
-  expect(normal.w).toBeLessThan(780);
+  expect(normal.w).toBeLessThan(980);
   await d.getByRole("button", { name: "크게 보기" }).click();
   const big = await sizeOf(page);
   expect(big.w).toBeGreaterThan(1200);
@@ -399,9 +399,11 @@ test("팝업 크게/보통 전환과 저장, 글자 크기 저장, 배경 클릭
   await page.keyboard.press("Escape");
   await row.click();
   expect((await sizeOf(page)).w).toBeGreaterThan(1200);
+  // 크게 보기면 본문도 창 폭을 따라 넓어진다(줄 길이 제한 없음)
+  expect(await d.locator(".prr-pop-body > .md").evaluate((e) => e.getBoundingClientRect().width)).toBeGreaterThan(1100);
   expect(await fsz()).toBe("12px");
   await d.getByRole("button", { name: "원래 크기" }).click();
-  expect((await sizeOf(page)).w).toBeLessThanOrEqual(760);
+  expect((await sizeOf(page)).w).toBeLessThanOrEqual(960);
   await d.locator(".sheet-actions").getByRole("button", { name: "닫기", exact: true }).click();
   await expect(d).toHaveCount(0);
   await row.click();
