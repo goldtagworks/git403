@@ -391,6 +391,27 @@ impl Backend {
                 let bound = self.gh_bound_token(a.get::<Option<PathBuf>>("localRepo")?.as_deref(), &repo).await?;
                 json(self.hosting.pr_review_submit(account, &repo, number, &commit_id, &event, &body, &comments, self.path_env(), bound).await?)
             }
+            // PR 쓰기(GitHub REST, 값 검증은 gc_hosting::pr_write): 일반 코멘트 → URL
+            "pr_comment" => {
+                let (account, repo, number, body) = (a.get::<Option<Account>>("account")?, a.get::<RemoteRepo>("repo")?, a.get::<u64>("number")?, a.get::<String>("body")?);
+                let bound = self.gh_bound_token(a.get::<Option<PathBuf>>("localRepo")?.as_deref(), &repo).await?;
+                json(self.hosting.pr_comment(account, &repo, number, &body, self.path_env(), bound).await?)
+            }
+            // event = APPROVE|REQUEST_CHANGES|COMMENT → 리뷰 URL
+            "pr_review" => {
+                let (account, repo, number) = (a.get::<Option<Account>>("account")?, a.get::<RemoteRepo>("repo")?, a.get::<u64>("number")?);
+                let (event, body) = (a.get::<gc_hosting::ReviewEvent>("event")?, a.get::<String>("body")?);
+                let bound = self.gh_bound_token(a.get::<Option<PathBuf>>("localRepo")?.as_deref(), &repo).await?;
+                json(self.hosting.pr_review(account, &repo, number, event, &body, self.path_env(), bound).await?)
+            }
+            // method = merge|squash|rebase, deleteBranch 생략 = false → {sha, branchDeleted, branchNote}
+            "pr_merge" => {
+                let (account, repo, number) = (a.get::<Option<Account>>("account")?, a.get::<RemoteRepo>("repo")?, a.get::<u64>("number")?);
+                let method = a.get::<gc_hosting::MergeMethod>("method")?;
+                let delete_branch = a.get::<Option<bool>>("deleteBranch")?.unwrap_or(false);
+                let bound = self.gh_bound_token(a.get::<Option<PathBuf>>("localRepo")?.as_deref(), &repo).await?;
+                json(self.hosting.pr_merge(account, &repo, number, method, delete_branch, self.path_env(), bound).await?)
+            }
             // ---- gh(GitHub CLI) 계정: 표시·전환·저장소 연결 (docs/reuse.md gh 절) ----
             "gh_accounts" => json(self.gh_accounts(a.get::<Option<String>>("host")?).await?),
             "gh_switch" => {

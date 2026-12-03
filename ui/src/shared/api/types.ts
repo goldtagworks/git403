@@ -275,6 +275,11 @@ export interface AiPrReview {
 }
 /** `pr_review_submit`의 줄 코멘트. 범위면 startLine..line, side는 새 파일(RIGHT) */
 export interface PrReviewComment { path: string; line: number; startLine?: number | null; side?: "RIGHT"; body: string }
+/** `pr_merge` 방식(백엔드 허용 목록) */
+export type PrMergeMethod = "merge" | "squash" | "rebase";
+export type PrReviewEvent = "APPROVE" | "REQUEST_CHANGES" | "COMMENT";
+/** `pr_merge` 결과. 머지는 됐지만 브랜치를 못 지웠거나 안 지운 이유는 branchNote(머지 성공을 막지 않음) */
+export interface PrMergeResult { sha: string; branchDeleted: boolean; branchNote: string | null }
 export interface AiResults {
   commit: { subject: string; body: string; sources?: AiSource[] };
   review: { findings: AiFinding[] };

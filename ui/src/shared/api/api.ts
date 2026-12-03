@@ -5,7 +5,7 @@ import type { Locale } from "../i18n/i18n";
 import { hiddenPatterns } from "../lib/hidden";
 import { jjScope } from "../lib/jjview";
 import { graphLimit, pref } from "../lib/settings";
-import type { JjStatus, JjWarning, JjOpEntry, JjBookmark, JjDisableCheck, GhAccounts, GhProbe, GhRepoAccount, AiProvider, AiEffort, PrReviewComment, ConflictBlobs, AiMethod, AiPart, AiResults, AiBackup, AiRisk, AiSeen, AiChatEntry, AiChatSettings, AiChatSummary, AiStatus, AiTask, BlameLine, ChangedFile, Commit, GraphView, RefCompare, HostAccount, InboxPr, PrDetail, HostProvider, Lfs, Pr, Ref, RemoteInfo, RemoteRepo, SshKey, Stats, StatsRange, Status, Submodule, SettingsApplied, SettingsPreview, SettingsSectionId, Worktree } from "./types";
+import type { JjStatus, JjWarning, JjOpEntry, JjBookmark, JjDisableCheck, GhAccounts, GhProbe, GhRepoAccount, AiProvider, AiEffort, PrReviewComment, PrMergeMethod, PrReviewEvent, PrMergeResult, ConflictBlobs, AiMethod, AiPart, AiResults, AiBackup, AiRisk, AiSeen, AiChatEntry, AiChatSettings, AiChatSummary, AiStatus, AiTask, BlameLine, ChangedFile, Commit, GraphView, RefCompare, HostAccount, InboxPr, PrDetail, HostProvider, Lfs, Pr, Ref, RemoteInfo, RemoteRepo, SshKey, Stats, StatsRange, Status, Submodule, SettingsApplied, SettingsPreview, SettingsSectionId, Worktree } from "./types";
 
 /** PR 계열 호출에 로컬 저장소 경로(연결된 gh 계정 토큰을 쓰게) */
 const lr = (localRepo?: string) => (localRepo ? { localRepo } : {});
@@ -128,6 +128,15 @@ export const api = {
   /** PR 리뷰 게시(본문 + 줄 코멘트). commitId = 리뷰한 head sha. 줄이 diff 밖이면 422가 GitHub 메시지로 온다. 리뷰 URL을 돌려준다 */
   prReviewSubmit: (account: HostAccount | null, repo: RemoteRepo, number: number, commitId: string, event: "COMMENT" | "APPROVE" | "REQUEST_CHANGES", body: string, comments: PrReviewComment[], localRepo?: string) =>
     invoke<string>("pr_review_submit", { account, repo, number, commitId, event, body, comments, ...lr(localRepo) }),
+  /** PR 일반 코멘트(본문 필수). 코멘트 URL을 돌려준다 */
+  prComment: (account: HostAccount | null, repo: RemoteRepo, number: number, body: string, localRepo?: string) =>
+    invoke<string>("pr_comment", { account, repo, number, body, ...lr(localRepo) }),
+  /** 리뷰 제출(줄 코멘트 없음). REQUEST_CHANGES·COMMENT는 본문 필수, APPROVE는 선택. 리뷰 URL을 돌려준다 */
+  prReview: (account: HostAccount | null, repo: RemoteRepo, number: number, event: PrReviewEvent, body: string, localRepo?: string) =>
+    invoke<string>("pr_review", { account, repo, number, event, body, ...lr(localRepo) }),
+  /** 머지. 열림·초안 아님·충돌 아님은 백엔드가 다시 확인해 아니면 거절. deleteBranch = 같은 저장소의 원격 head 브랜치 삭제(포크·기본 브랜치는 안 지우고 branchNote로 알림) */
+  prMerge: (account: HostAccount | null, repo: RemoteRepo, number: number, method: PrMergeMethod, deleteBranch: boolean, localRepo?: string) =>
+    invoke<PrMergeResult>("pr_merge", { account, repo, number, method, deleteBranch, ...lr(localRepo) }),
   prWebUrl: (provider: HostProvider, repo: RemoteRepo, head: string, base: string) => invoke<string>("pr_web_url", { provider, repo, head, base }),
   commitWebUrl: (provider: HostProvider, repo: RemoteRepo, sha: string) => invoke<string>("commit_web_url", { provider, repo, sha }),
   /** AI 방식 감지 결과·설정. 키 값은 돌아오지 않는다 */

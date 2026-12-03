@@ -59,7 +59,7 @@ fn supported(a: &Account) -> Result<()> {
     Ok(())
 }
 
-fn req(a: &Account, token: &str, method: Method, path: &str) -> RequestBuilder {
+pub(crate) fn req(a: &Account, token: &str, method: Method, path: &str) -> RequestBuilder {
     let url = format!("{}{path}", api_base(a));
     let b = client().request(method, url).header("User-Agent", "git403");
     match a.provider {
@@ -73,7 +73,7 @@ fn req(a: &Account, token: &str, method: Method, path: &str) -> RequestBuilder {
     }
 }
 
-async fn send(b: RequestBuilder) -> Result<Value> {
+pub(crate) async fn send(b: RequestBuilder) -> Result<Value> {
     let res = b.send().await.map_err(net_err)?;
     let status = res.status();
     let body: Value = match res.json().await {

@@ -886,7 +886,7 @@ EOF"#;
             }
         }
         // repo가 객체(PR)이거나 localRepo로 가리켜도, start_job·start_shell도
-        for cmd in ["pr_create", "pr_review_submit"] {
+        for cmd in ["pr_create", "pr_review_submit", "pr_comment", "pr_review", "pr_merge"] {
             let e = b.dispatch(cmd, json!({"repo": {"owner": "o", "name": "n"}, "localRepo": r})).await.err().unwrap_or_default();
             assert!(busy(&e), "{cmd}: {e}");
         }

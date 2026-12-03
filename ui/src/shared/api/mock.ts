@@ -922,7 +922,7 @@ function handle(cmd: string, args: any): any {
         return accounts.map((a) => ({ user: a.user, ok: g.probe?.[a.user] ?? true }));
       }
     }
-    if (/^pr_(list|inbox|detail|create|review_submit)$/.test(cmd)) ((window as any).__prLocal ??= []).push([cmd, (args as { localRepo?: string }).localRepo ?? ""]);
+    if (/^pr_(list|inbox|detail|create|review_submit|comment|review|merge)$/.test(cmd)) ((window as any).__prLocal ??= []).push([cmd, (args as { localRepo?: string }).localRepo ?? ""]);
     if (cmd === "pr_list") {
       const w = window as any;
       return new Promise((resolve, reject) => setTimeout(() => (w.__prListFail ? reject(w.__prListFail) : resolve(w.__prs ?? defaultPrs)), w.__slowPrs ?? 0));
@@ -946,6 +946,35 @@ function handle(cmd: string, args: any): any {
           else if (w.__submit422) reject(`422 Unprocessable Entity: Pull request review thread line must be part of the diff (${w.__submit422 === true ? `${a.comments.at(-1)?.path}:${a.comments.at(-1)?.line}` : w.__submit422})`);
           else resolve(`https://github.com/demo/git403/pull/${a.number}#pullrequestreview-9001`);
         }, w.__slowSubmit ?? 0),
+      );
+    }
+    // PR 쓰기(코멘트·리뷰·머지): 백엔드와 같은 검증을 하고 gitCalls에 기록. window.__prWriteFail(오류 문구)·__slowPrWrite(ms),
+    // 머지는 __prDetail[n].mergeable === "CONFLICTING"이거나 이미 머지·닫힘(__prMerged[n]·__inbox state)이면 거절, 성공하면 __prMerged[n]에 기록
+    if (cmd === "pr_comment" || cmd === "pr_review" || cmd === "pr_merge") {
+      const w = window as any;
+      const a = args as { number: number; body?: string; event?: string; method?: string; deleteBranch?: boolean };
+      gitCalls.push([cmd, JSON.stringify(args)]);
+      const rej = (m: string) => Promise.reject(m);
+      if (!Number.isInteger(a.number) || a.number < 1 || a.number > 2147483647) return rej(`Request rejected: number`);
+      if (cmd !== "pr_merge") {
+        const need = cmd === "pr_comment" || a.event !== "APPROVE";
+        if (cmd === "pr_review" && !["APPROVE", "REQUEST_CHANGES", "COMMENT"].includes(a.event ?? "")) return rej(`invalid argument \`event\``);
+        if ((a.body ?? "").length > 65536 || ((a.body ?? "").trim() === "" && need)) return rej(`Request rejected: body`);
+      } else {
+        if (!["merge", "squash", "rebase"].includes(a.method ?? "")) return rej(`invalid argument \`method\``);
+        const row = (w.__inbox ?? defaultInbox).find((p: InboxPr) => p.number === a.number);
+        if (w.__prMerged?.[a.number] || (row?.state && row.state !== "OPEN")) return rej(`Request rejected: pull request is not open`);
+        if (row?.draft) return rej(`Request rejected: pull request is a draft`);
+        if (({ ...defaultDetail(a.number), ...(w.__prDetail?.[a.number] ?? {}) }).mergeable === "CONFLICTING") return rej(`Request rejected: pull request has merge conflicts`);
+      }
+      return new Promise((resolve, reject) =>
+        setTimeout(() => {
+          if (w.__prWriteFail) return reject(w.__prWriteFail);
+          if (cmd === "pr_merge") {
+            (w.__prMerged ??= {})[a.number] = a.method;
+            resolve({ sha: "c0ffee0123456789abcdef0123456789abcdef01", branchDeleted: a.deleteBranch === true, branchNote: null });
+          } else resolve(`https://github.com/demo/git403/pull/${a.number}#${cmd === "pr_comment" ? "issuecomment-9002" : "pullrequestreview-9003"}`);
+        }, w.__slowPrWrite ?? 0),
       );
     }
     if (cmd === "pr_create") {

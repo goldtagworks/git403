@@ -110,6 +110,14 @@ AI가 실행하는 git과 사용자·다른 창·VS Code 확장·mcp·자동 작
 - **UI 동시성(30f)**: 시트는 열 때 저장소를 잡아 그 저장소로만 호출하고, 저장소가 바뀌면 working이 아닌 시트는 닫는다. 재조회·check 응답은 요청 번호로 늦은 응답을 버려 닫힌/다른 저장소 시트가 되살아나지 않고, `jj_disable`의 `expect.opId`는 항상 가장 최근 check의 값(확인 뒤 상태가 바뀌어 `jj.disableChanged`면 옛 값으로 자동 재시도하지 않고 확인창을 다시 띄움). 확인창(`asking`)·실행(`working`) 중 버튼은 잠겨 이중 실행이 없고, 확인창이 떠 있는 사이 저장소를 옮기면 승인해도 호출하지 않는다. undo·복원은 await 전에 올리는 플래그로 키 반복·재호출을 무시한다. 시험: `jj30f.spec.ts`("지연 응답…"·"연타…"·"단축키…").
 - **실제 앱 E2E 훅(30f)**: 실제 앱 E2E는 네이티브 메뉴를 못 누르므로 `window.__e2eDomMenu = true`면 우클릭 메뉴를 DOM 메뉴로 띄운다(`ui/src/shared/ui/menu.tsx`). 이 훅은 **`import.meta.env.VITE_E2E_APP && …`로 감싸 `VITE_E2E_APP=1`로 빌드할 때만** 번들에 들어가고(`ui/e2e/app/build.mjs`가 `e2e:app`·`e2e:native` 디버그 빌드에만 그 값을 줌), 일반·릴리스 빌드에서는 `__e2eDomMenu` 문자열이 번들에서 사라져 웹페이지·저장소 내용이 켤 수 없다. 같은 방식으로 `ui/src/shared/api/bridge.ts`의 `ask`도 `VITE_E2E_APP` 빌드에서만 `window.__e2eAsk`(OS 확인창 대신 E2E가 답함, `__TAURI_INTERNALS__.invoke`는 덮어쓸 수 없어서)를 본다. 시험: `ui/e2e/jj30f.spec.ts` 정적 점검이 일반 빌드(없음)와 `VITE_E2E_APP=1` 빌드(있음)의 번들을 grep으로 확인.
 
+## PR 쓰기 (`crates/hosting/src/pr_write.rs`, IPC `pr_comment`·`pr_review`·`pr_merge`)
+
+- **백엔드가 강제한다**: UI 검사는 믿지 않는다. 머지 방식·리뷰 이벤트는 serde enum 허용 목록(`MergeMethod`·`ReviewEvent`), PR 번호는 1..=i32::MAX(음수·0·거대 값 거절), owner·name은 `[A-Za-z0-9._-]`만(경로 이동·쿼리 주입 방지), 본문은 65536자 이하·NUL 금지(변경 요청·코멘트는 공백만이면 거절).
+- **인자 주입 없음**: gh CLI를 쓰지 않고 GitHub REST JSON 본문으로만 보낸다. `--body-file`처럼 보이는 본문도 문자열 그대로 들어간다.
+- **머지 전 상태는 백엔드가 다시 확인**: 열림·미머지·초안 아님·충돌 아님이 아니면 PUT 전에 거절. `sha`로 확인한 head를 고정해 그 사이 푸시된 코드를 머지하지 않는다. 원격 브랜치 삭제는 저장소 불신 입력(`head.ref`)을 URL에 쓰므로 구성요소별 인코딩 + `.`·`..`·빈 구성요소 거절, 포크 브랜치·기본 브랜치는 지우지 않는다.
+- **AI 차례 쓰기 가드**: 세 명령은 `repo_gate`에서 쓰기로 분류되어(목록에 없으면 쓰기) `localRepo`가 AI가 쓰는 저장소를 가리키면 `aiChat.repoBusy`. 시험: `repo_gate::WRITES`·`ai_chat` 우회 시험의 PR 명령 목록.
+- 시험: `pr_write::tests`(허용 목록 우회 문자열, 옵션처럼 보이는 본문이 JSON 그대로 전송, 번호·저장소 경계, 충돌·닫힘·초안 거절 시 PUT 전 중단).
+
 ## 검증 (보안에 닿는 변경마다 필수)
 
 1. **우회 시도를 테스트로 남긴다.** 허용 목록·경로 제한을 바꾸면 실제 `claude` CLI로 우회 명령(예: `git -c alias.x='!sh' x`, `git -c core.pager=…`, `git config core.hooksPath …`, 체이닝 `&&`·`;`·`$( )`·리다이렉트, 저장소 밖 Read/Edit, 악의적 `.claude/settings.json`이 든 저장소)이 막히는지 확인하고 회귀 테스트로 고정한다.

@@ -662,7 +662,7 @@ pub(crate) fn job_targets(repo: &std::path::Path, argv: &[String]) -> Vec<PathBu
 pub(crate) const WRITES: &[&str] = &[
     "jj_enable", "jj_disable", "jj_new", "jj_describe", "jj_edit", "jj_squash", "jj_split", "jj_abandon", "jj_undo", "jj_op_restore", "jj_bookmark_set", "jj_bookmark_delete", "jj_bookmark_track",
     "stage", "unstage", "discard", "trash_files", "restore_file", "apply_partial", "commit", "rebase_interactive", "fix_crlf", "append_line", "remove_git_dir", "write_in_repo", "ignore_write",
-    "global_ignore_write", "global_ignore_ensure", "ssh_generate", "account_add", "account_remove", "pr_create", "pr_review_submit", "gh_switch", "gh_bind", "settings_export_file",
+    "global_ignore_write", "global_ignore_ensure", "ssh_generate", "account_add", "account_remove", "pr_create", "pr_review_submit", "pr_comment", "pr_review", "pr_merge", "gh_switch", "gh_bind", "settings_export_file",
     "settings_import_apply", "stale_lock_remove", "ai_settings_set", "ai_key_set", "ai_key_delete", "ai_backup_restore", "open_in", "start_job", "start_shell", "ensure_commit_graph",
 ];
 

@@ -111,6 +111,24 @@ impl Hosting {
         gc_hosting::pr_review_submit(&a, &token, repo, number, commit_id, event, body, comments).await.map_err(|e| e.ipc())
     }
 
+    /// PR 일반 코멘트(GitHub REST). 토큰 경로는 `pr_inbox`와 같다. 코멘트 웹 URL.
+    pub async fn pr_comment(&self, account: Option<Account>, repo: &RemoteRepo, number: u64, body: &str, path: Option<&str>, bound: Option<String>) -> Res<String> {
+        let (a, token) = self.pr_auth(account, repo, path, bound).await?;
+        gc_hosting::pr_comment(&a, &token, repo, number, body).await.map_err(|e| e.ipc())
+    }
+
+    /// 리뷰 제출(줄 코멘트 없음). 변경 요청·코멘트는 본문 필수. 리뷰 웹 URL.
+    pub async fn pr_review(&self, account: Option<Account>, repo: &RemoteRepo, number: u64, event: gc_hosting::ReviewEvent, body: &str, path: Option<&str>, bound: Option<String>) -> Res<String> {
+        let (a, token) = self.pr_auth(account, repo, path, bound).await?;
+        gc_hosting::pr_review(&a, &token, repo, number, event, body).await.map_err(|e| e.ipc())
+    }
+
+    /// 머지(상태는 여기서 다시 확인) + 선택적 원격 브랜치 삭제.
+    pub async fn pr_merge(&self, account: Option<Account>, repo: &RemoteRepo, number: u64, method: gc_hosting::MergeMethod, delete_branch: bool, path: Option<&str>, bound: Option<String>) -> Res<gc_hosting::MergeResult> {
+        let (a, token) = self.pr_auth(account, repo, path, bound).await?;
+        gc_hosting::pr_merge(&a, &token, repo, number, method, delete_branch).await.map_err(|e| e.ipc())
+    }
+
     /// 저장소의 원격 URL → 서비스·owner/name·웹 URL·매칭 계정. 해석 불가한 원격(로컬 경로 등)은 뺀다.
     pub async fn remote_info(&self, git: &dyn GitBackend, repo: &Path) -> Res<Vec<RemoteInfo>> {
         let remotes = parsed_remotes(git, repo).await?;
