@@ -377,6 +377,43 @@ try {
     }
   });
 
+  await step("빠른 Pull: 로컬 변경을 스태시→받기→복원하고 스태시는 남기지 않는다 (진짜 git)", async () => {
+    const orig = git("rev-parse", "HEAD");
+    const bare = temp("e2e-pull-bare"), other = temp("e2e-pull-other");
+    const o = (...a) => execFileSync("git", a, { cwd: other, encoding: "utf8" }).trim();
+    try {
+      execFileSync("git", ["clone", "-q", "--bare", repo, bare]);
+      execFileSync("git", ["clone", "-q", bare, other]);
+      o("config", "user.name", "Other"); o("config", "user.email", "o@example.com"); o("config", "core.autocrlf", "false");
+      writeFileSync(join(other, "a.txt"), "원격 쪽\n");
+      o("commit", "-qam", "원격에서 a.txt 수정");
+      o("push", "-q", "origin", "HEAD:main");
+      const remoteHead = o("rev-parse", "HEAD");
+      git("remote", "add", "origin", bare);
+      git("fetch", "-q", "origin");
+      git("branch", "--set-upstream-to=origin/main", "main");
+      const mine = git("ls-files").split("\n").find((f) => f !== "a.txt");
+      writeFileSync(join(repo, mine), readFileSync(join(repo, mine), "utf8") + "내 로컬 수정\n");
+      writeFileSync(join(repo, "local-new.txt"), "추적 안 하는 내 파일\n");
+      await js(`setTimeout(() => location.reload(), 0);`);
+      await new Promise((r) => setTimeout(r, 1000));
+      await js(`await waitFor(() => $(".status-branch .ab"), "상태(추적 브랜치)", 20000);`);
+      await js(`press(await waitFor(() => $$('.toolbar button[aria-label="Pull"]').find((b) => !b.disabled), "Pull 버튼", 20000));`);
+      for (let i = 0; i < 80 && git("rev-parse", "HEAD") !== remoteHead; i++) await new Promise((r) => setTimeout(r, 250));
+      eq(git("rev-parse", "HEAD"), remoteHead, "Pull로 받은 HEAD");
+      if (!readFileSync(join(repo, mine), "utf8").includes("내 로컬 수정")) throw new Error("로컬 수정이 복원되지 않음");
+      if (!existsSync(join(repo, "local-new.txt"))) throw new Error("추적 안 하는 파일이 사라짐");
+      for (let i = 0; i < 20 && git("stash", "list"); i++) await new Promise((r) => setTimeout(r, 250));
+      eq(git("stash", "list"), "", "스태시 목록");
+    } finally {
+      git("reset", "-q", "--hard", orig);
+      try { git("clean", "-qf", "--", "local-new.txt"); } catch {}
+      try { git("stash", "clear"); } catch {}
+      try { git("remote", "remove", "origin"); } catch {}
+      for (const d of [bare, other]) rmSync(d, { recursive: true, force: true });
+    }
+  });
+
   if (process.platform !== "win32") await step("AI 채팅: 충돌 난 pull 실패 → 'AI에게 맡기기' → (가짜 claude가 진짜 git으로 병합·해결) → 이력 → 되돌리기 (진짜 IPC)", async () => {
     const orig = git("rev-parse", "HEAD");
     const bare = temp("e2e-ai-bare");
