@@ -1,12 +1,12 @@
 cask "git403" do
-  version "1.0.8"
+  version "1.0.9"
 
   on_arm do
-    sha256 "d082e9e0044875205000e197303917fd84a74780b8b7c644cfef562b2eb7e0d0"
+    sha256 "555850722637120a65ae6de36c5fa781ab80671e13e2433f850e0fb804c2cc3b"
     url "https://github.com/goldtagworks/git403/releases/download/v#{version}/git403_#{version}_aarch64.dmg"
   end
   on_intel do
-    sha256 "fd0b4276d991551396c0a14c9926b5a720dad744bab86ab6280d029e43881d44"
+    sha256 "f7542b376fe26f3ceadcef63848e207849864eb2cc9fe864b425c68d036747fc"
     url "https://github.com/goldtagworks/git403/releases/download/v#{version}/git403_#{version}_x64.dmg"
   end
 
