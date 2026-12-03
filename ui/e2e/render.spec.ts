@@ -1274,3 +1274,24 @@ test("변경 화면·커밋 상세에서 파일을 바꿔 고르면 선택이 �
   expect(a2.ChangeItem - b2.ChangeItem, "ChangeItem").toBeLessThanOrEqual(4);
   expect(a2.CommitGraph, "CommitGraph").toBe(b2.CommitGraph);
 });
+
+test("PR 쓰기 카드: 입력·종류 선택·보내기는 PrReview·그래프·사이드바·상세·툴바를 다시 그리지 않는다 (PrWrite만)", async ({ page }) => {
+  await page.evaluate(() => Object.assign(window, { __slowPrWrite: 150 }));
+  await page.keyboard.press("ControlOrMeta+p");
+  await page.getByRole("dialog", { name: "빠른 실행" }).getByRole("textbox").fill("PR 리뷰");
+  await page.keyboard.press("Enter");
+  const wr = page.locator(".prr .prr-write");
+  await expect(wr).toBeVisible();
+  await page.waitForTimeout(400);
+  const before = await renders(page);
+  await wr.getByRole("textbox").pressSequentially("확인했습니다 감사합니다");
+  await wr.getByRole("combobox", { name: "리뷰 종류" }).selectOption("APPROVE");
+  await wr.getByRole("combobox", { name: "머지 방식" }).selectOption("rebase");
+  const typed = await renders(page);
+  for (const id of ["CommitGraph", "Sidebar", "Details", "Toolbar", "StatusBar", "PrReview"]) expect(typed[id], id).toBe(before[id]);
+  expect(typed.PrWrite).toBeGreaterThan(before.PrWrite ?? 0);
+  await wr.getByRole("button", { name: "코멘트 보내기" }).click(); // 성공 후 상세·목록 새로고침은 PrReview 쪽(그건 허용), 그래프·사이드바·툴바는 그대로
+  await expect(page.locator(".toast").filter({ hasText: "코멘트 게시 완료" })).toBeVisible();
+  const sent = await renders(page);
+  for (const id of ["CommitGraph", "Sidebar", "Details", "Toolbar"]) expect(sent[id], id).toBe(before[id]);
+});

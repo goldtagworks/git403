@@ -48,6 +48,7 @@
   - jj 쓰기 작업(30e): 같은 행 우클릭 메뉴 열기·닫기와 설명 편집 시트 입력은 `CommitGraph`/`Sidebar`/`Toolbar`/`CommitRow`를 다시 그리지 않고(행의 `getMulti`는 안정적 ref 콜백), 변경 화면의 파일 체크는 `CommitGraph`/`Sidebar`/`Details`/`Toolbar`/`StatusBar`를 다시 그리지 않는다(체크 상태는 `ChangesView` 안).
   - jj 30f: 작업 기록·북마크·jj 끄기 시트(열기·더 보기·phase 전환·닫기)와 버려진 늦은 응답은 `CommitGraph`/`Sidebar`/`Details`/`Toolbar`/`StatusBar`를 다시 그리지 않고(시트 상태는 `JjHost` 안, 요청 번호로 늦은 응답 폐기), 같은 내용의 작업 기록 재조회는 `OpRow`(memo, 같은 id·내용은 이전 객체 재사용)를 다시 그리지 않는다. `JjUndo` 툴바 버튼은 `useJjOn`(boolean)만 구독해 jj 보기 토글로 나타나도 `Toolbar`는 그대로(30d 테스트가 함께 확인). undo·복원 진행은 ops 모듈 플래그(React state 아님).
   - 목록 행 memo(`FolderRow`·`ChangeItem`·`FileItem`): 사이드바 폴더 접기·펼치기는 그 폴더 행 하나만, 변경 화면·커밋 상세에서 파일을 바꿔 고르면 선택이 바뀐 두 행만 다시 그린다(안정 콜백 + `nodeKey`·`active`·`checked` 불리언 props). 그래프 `Row`는 refs를 우클릭 때 ref로 읽고 내용이 같은 ref 칩은 이전 객체를 재사용해, refs가 새 배열로 와도 바뀐 행만 다시 그린다.
+  - PR 쓰기 카드(`PrWrite`): 본문 입력·리뷰 종류·머지 방식 선택은 `PrReview`/`CommitGraph`/`Sidebar`/`Details`/`Toolbar`/`StatusBar`를 다시 그리지 않고(상태는 `PrWrite` 안), 보낸 뒤 상세 새로고침이 있어도 `CommitGraph`/`Sidebar`/`Details`/`Toolbar`는 그대로.
 - 리뷰할 때 확인할 것: 새 `useState`가 App 같은 상위 컴포넌트에 생기는지, 그 값이 얼마나 자주 바뀌는지.
 
 ## 4. 번들과 의존성

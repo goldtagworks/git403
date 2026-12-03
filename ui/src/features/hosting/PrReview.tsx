@@ -16,6 +16,7 @@ import { PrPopupHost, Who, peek } from "./PrPopup";
 import { useSplit } from "../../shared/ui/Splitter";
 import { isMac } from "../../shared/lib/platform";
 import { PrFiles, type Range } from "./PrFiles";
+import { PrWrite } from "./PrWrite";
 import { AiMark, AiNewHint, AiTabButton, PrAi } from "./PrAi";
 import { aiKey } from "../../shared/model/prai";
 import type { DiffReveal } from "../../entities/diff/DiffView";
@@ -556,7 +557,7 @@ function Detail({ pr, target, repo, me }: { pr: InboxPr; target: Target | null; 
             {d.token ? <button onClick={ops.manageAccounts}>{t("prr.connect")}</button> : <button onClick={run}>{t("prr.retry")}</button>}
           </div>
         )}
-        {d?.data && <Overview pr={pr} d={d.data} me={me} k={aiKey(repo, pr.number)} onCommit={openCommit} onNew={reviewNew} onAi={openAi} />}
+        {d?.data && <Overview pr={pr} d={d.data} me={me} k={aiKey(repo, pr.number)} onCommit={openCommit} onNew={reviewNew} onAi={openAi} write={target ? <PrWrite pr={pr} d={d.data} target={target} repo={repo} onDone={run} /> : null} />}
       </div>
       {d?.data && target && seenAi && (
         <div className={"prr-body ai" + (tab === "ai" ? "" : " off")}>
@@ -595,7 +596,7 @@ function hintOf(pr: InboxPr, d: PrDetail): { tone: "info" | "warn"; text: string
   return null;
 }
 
-function Overview({ pr, d, me, k, onCommit, onNew, onAi }: { pr: InboxPr; d: PrDetail; me: string | null; k: string; onCommit: (sha: string) => void; onNew: (sha: string | null) => void; onAi: () => void }) {
+function Overview({ pr, d, me, k, onCommit, onNew, onAi, write }: { pr: InboxPr; d: PrDetail; me: string | null; k: string; onCommit: (sha: string) => void; onNew: (sha: string | null) => void; onAi: () => void; write: React.ReactNode }) {
   const hint = hintOf(pr, d);
   useLocale();
   const tl = useMemo(() => [...d.timeline].sort((a, b) => a.at.localeCompare(b.at)), [d.timeline]);
@@ -656,6 +657,7 @@ function Overview({ pr, d, me, k, onCommit, onNew, onAi }: { pr: InboxPr; d: PrD
       <ol className="prr-timeline">
         {tl.map((it, i) => <Entry key={i} it={it} idx={i} pop={pops.at.get(i) ?? -1} list={pops.list} pr={pr} onCommit={onCommit} head={it.kind === "commit" && !!it.sha && it.sha === d.headSha} />)}
       </ol>
+      {write}
     </>
   );
 }

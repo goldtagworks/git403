@@ -2054,3 +2054,142 @@ test("목록 보강 스크린샷(라이트·다크): 활동 줄·숨김 안내·
   await expect(screen(page).locator(".prr-hidden")).toBeVisible();
   await page.screenshot({ path: `e2e/results/screens/pr-activity-${info.project.name}.png` });
 });
+
+// PR 쓰기(코멘트·리뷰·머지): 개요 맨 아래 카드. mock은 백엔드와 같은 검증(__prWriteFail·__slowPrWrite·__prMerged)
+const wr = (page: Page) => screen(page).locator(".prr-write");
+const writeOpen = async (page: Page, flags: Record<string, unknown> = {}) => {
+  await open(page, { __asked: [], ...flags });
+  await palette(page);
+  await expect(wr(page)).toBeVisible();
+};
+const toastsOf = (page: Page) => page.locator(".toast");
+
+test("코멘트: 본문이 비면 보내기 비활성, 보내면 인자·성공 토스트·입력 비움·상세 새로고침", async ({ page }) => {
+  await writeOpen(page);
+  const send = wr(page).getByRole("button", { name: "코멘트 보내기" });
+  await expect(send).toBeDisabled();
+  await wr(page).getByRole("textbox").fill("   ");
+  await expect(send).toBeDisabled();
+  await wr(page).getByRole("textbox").fill("  확인했습니다  ");
+  const details = (await callsOf(page, "pr_detail")).length;
+  await send.click();
+  await expect(toastsOf(page).filter({ hasText: "코멘트 게시 완료" })).toBeVisible();
+  const c = await callsOf(page, "pr_comment");
+  expect(c).toHaveLength(1);
+  expect(JSON.parse(c[0][1])).toMatchObject({ number: 131, body: "확인했습니다" });
+  await expect(wr(page).getByRole("textbox")).toHaveValue("");
+  await expect.poll(async () => (await callsOf(page, "pr_detail")).length).toBeGreaterThan(details);
+  await expect.poll(async () => (await callsOf(page, "pr_inbox")).length).toBeGreaterThan(1);
+});
+
+test("리뷰: 변경 요청·코멘트는 본문 필수, 승인은 선택. 확인 후 제출하고 취소하면 보내지 않는다", async ({ page }) => {
+  await writeOpen(page);
+  const ev = wr(page).getByRole("combobox", { name: "리뷰 종류" });
+  const go = wr(page).getByRole("button", { name: "리뷰 제출" });
+  await expect(ev.locator("option")).toHaveText(["코멘트", "승인", "변경 요청"]);
+  await expect(go).toBeDisabled(); // 코멘트 + 빈 본문
+  await ev.selectOption("REQUEST_CHANGES");
+  await expect(go).toBeDisabled();
+  await ev.selectOption("APPROVE");
+  await expect(go).toBeEnabled(); // 승인은 본문 없이
+  await page.evaluate(() => ((window as any).__askNo = true));
+  await go.click();
+  await expect.poll(() => page.evaluate(() => (window as any).__asked.length)).toBe(1);
+  expect(await callsOf(page, "pr_review")).toHaveLength(0);
+  await page.evaluate(() => ((window as any).__askNo = false));
+  await go.click();
+  await expect(toastsOf(page).filter({ hasText: "리뷰 제출 완료" })).toBeVisible();
+  let r = await callsOf(page, "pr_review");
+  expect(JSON.parse(r[0][1])).toMatchObject({ number: 131, event: "APPROVE", body: "" });
+  await ev.selectOption("REQUEST_CHANGES");
+  await wr(page).getByRole("textbox").fill("색 대비를 고쳐 주세요");
+  await go.click();
+  await expect.poll(async () => (await callsOf(page, "pr_review")).length).toBe(2);
+  r = await callsOf(page, "pr_review");
+  expect(JSON.parse(r[1][1])).toMatchObject({ event: "REQUEST_CHANGES", body: "색 대비를 고쳐 주세요" });
+  await expect(wr(page).getByRole("textbox")).toHaveValue("");
+});
+
+test("머지: 방식·원격 브랜치 삭제 인자, 확인 취소는 보내지 않고, 성공하면 버튼이 사라진다", async ({ page }) => {
+  await writeOpen(page);
+  const merge = wr(page).getByRole("button", { name: "머지", exact: true });
+  await expect(wr(page).getByRole("combobox", { name: "머지 방식" }).locator("option")).toHaveText(["Merge", "Squash", "Rebase"]);
+  await page.evaluate(() => ((window as any).__askNo = true));
+  await merge.click();
+  await expect.poll(() => page.evaluate(() => (window as any).__asked.length)).toBe(1);
+  expect(await callsOf(page, "pr_merge")).toHaveLength(0);
+  await page.evaluate(() => ((window as any).__askNo = false));
+  await wr(page).getByRole("combobox", { name: "머지 방식" }).selectOption("squash");
+  await wr(page).getByRole("checkbox", { name: "머지 후 원격 브랜치 삭제" }).check();
+  await merge.click();
+  await expect(toastsOf(page).filter({ hasText: "머지 완료" })).toBeVisible();
+  const m = await callsOf(page, "pr_merge");
+  expect(m).toHaveLength(1);
+  expect(JSON.parse(m[0][1])).toMatchObject({ number: 131, method: "squash", deleteBranch: true });
+  const asked = await page.evaluate(() => (window as any).__asked as string[]);
+  expect(asked.at(-1)).toContain("Squash");
+  expect(asked.at(-1)).toContain("원격 브랜치");
+  await expect(merge).toHaveCount(0);
+  await expect(wr(page).getByRole("combobox", { name: "머지 방식" })).toHaveCount(0);
+});
+
+test("머지 충돌·초안은 버튼을 막고 이유를 보이며, 화면이 낡아 백엔드가 거절하면 오류 토스트", async ({ page }) => {
+  await writeOpen(page, { __prDetail: { 131: { mergeable: "CONFLICTING" } } });
+  const merge = wr(page).getByRole("button", { name: "머지", exact: true });
+  await expect(merge).toBeDisabled();
+  await expect(wr(page)).toContainText("충돌을 먼저 해결");
+  expect(await callsOf(page, "pr_merge")).toHaveLength(0);
+  // 초안 (전체 탭에서)
+  await screen(page).getByRole("tab", { name: /^전체/ }).click();
+  await page.locator(".prr-items").getByRole("option", { name: /#126/ }).click();
+  await expect(wr(page)).toContainText("초안 PR은 머지할 수 없습니다");
+  await expect(merge).toBeDisabled();
+  // 화면은 머지 가능으로 읽었는데 그사이 충돌이 생긴 경우: 백엔드(mock)가 거절 → 오류 토스트, 화면 유지
+  await page.evaluate(() => ((window as any).__prDetail = { 131: { mergeable: "MERGEABLE" } }));
+  await page.locator(".prr-items").getByRole("option", { name: /#131/ }).click();
+  await expect(merge).toBeEnabled();
+  await page.evaluate(() => ((window as any).__prDetail = { 131: { mergeable: "CONFLICTING" } }));
+  await merge.click();
+  await expect(toastsOf(page).filter({ hasText: "merge conflicts" })).toBeVisible();
+  await expect(merge).toBeVisible();
+});
+
+test("쓰기 실패는 오류 토스트이고 입력은 그대로 남고 다시 보낼 수 있다", async ({ page }) => {
+  await writeOpen(page, { __prWriteFail: "HTTP 403: Resource not accessible" });
+  await wr(page).getByRole("textbox").fill("남아야 하는 글");
+  await wr(page).getByRole("button", { name: "코멘트 보내기" }).click();
+  await expect(toastsOf(page).filter({ hasText: "Resource not accessible" })).toBeVisible();
+  await expect(wr(page).getByRole("textbox")).toHaveValue("남아야 하는 글");
+  await expect(wr(page).getByRole("button", { name: "코멘트 보내기" })).toBeEnabled();
+  await page.evaluate(() => delete (window as any).__prWriteFail);
+  await wr(page).getByRole("button", { name: "코멘트 보내기" }).click();
+  await expect(toastsOf(page).filter({ hasText: "코멘트 게시 완료" })).toBeVisible();
+});
+
+test("진행 중에는 중복 전송이 없다: 느린 응답 동안 버튼·입력 비활성, 연타해도 한 번", async ({ page }) => {
+  await writeOpen(page, { __slowPrWrite: 800 });
+  await wr(page).getByRole("textbox").fill("한 번만");
+  const send = wr(page).getByRole("button", { name: "코멘트 보내기" });
+  await send.dblclick();
+  await expect(send).toBeDisabled();
+  await expect(wr(page).getByRole("button", { name: "머지", exact: true })).toBeDisabled();
+  await expect(toastsOf(page).filter({ hasText: "코멘트 게시 완료" })).toBeVisible();
+  expect(await callsOf(page, "pr_comment")).toHaveLength(1);
+  // 머지 연타
+  await wr(page).getByRole("button", { name: "머지", exact: true }).dblclick();
+  await expect(toastsOf(page).filter({ hasText: "머지 완료" })).toBeVisible();
+  expect(await callsOf(page, "pr_merge")).toHaveLength(1);
+});
+
+test("내가 올린 PR은 코멘트 리뷰만 고를 수 있다(승인·변경 요청 불가)", async ({ page }) => {
+  await writeOpen(page);
+  await page.locator(".prr-items").getByRole("option", { name: /#129/ }).click();
+  await expect(wr(page).getByRole("combobox", { name: "리뷰 종류" }).locator("option")).toHaveText(["코멘트"]);
+});
+
+test("쓰기 카드 스크린샷(라이트·다크)", async ({ page }, info) => {
+  await writeOpen(page, { __prDetail: { 131: { mergeable: "CONFLICTING" } } });
+  await wr(page).getByRole("textbox").fill("다크 모드 색이 좋아졌습니다.");
+  await wr(page).scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `e2e/results/screens/pr-write-${info.project.name}.png` });
+});

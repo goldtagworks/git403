@@ -658,6 +658,40 @@ try {
     git("branch", "-q", "-D", "cmp-a", "cmp-b");
   });
 
+  await step("PR 쓰기 IPC(진짜 백엔드, 네트워크 없이): 잘못된 방식·이벤트·번호(0·음수·i32 초과·문자열)·본문·owner/name은 요청을 보내기 전에 거절된다", async () => {
+    const R = { host: "github.com", owner: "e2e-owner", name: "e2e-repo" };
+    const inv = (cmd, args) => js(`try { return { ok: await window.__TAURI_INTERNALS__.invoke(${JSON.stringify(cmd)}, ${JSON.stringify({ account: null, repo: R, number: 1, ...args })}) }; } catch (e) { return { err: String(e) }; }`);
+    // 인자 해석 단계(토큰·네트워크보다 앞): 어떤 환경에서도 같은 인자 오류
+    for (const [what, cmd, args, field] of [
+      ["머지 방식 fast-forward", "pr_merge", { method: "fast-forward", deleteBranch: false }, "method"],
+      ["머지 방식 대문자", "pr_merge", { method: "MERGE", deleteBranch: false }, "method"],
+      ["머지 방식 옵션처럼", "pr_merge", { method: "--squash", deleteBranch: false }, "method"],
+      ["리뷰 이벤트 소문자", "pr_review", { event: "approve", body: "" }, "event"],
+      ["리뷰 이벤트 PENDING", "pr_review", { event: "PENDING", body: "x" }, "event"],
+      ["번호 음수", "pr_comment", { number: -1, body: "x" }, "number"],
+      ["번호 문자열", "pr_merge", { number: "1; rm", method: "merge", deleteBranch: false }, "number"],
+    ]) {
+      const r = await inv(cmd, args);
+      if (r.ok !== undefined || !String(r.err).includes(field)) throw new Error(`${what}: ${field} 인자 오류여야 함: ${JSON.stringify(r).slice(0, 300)}`);
+    }
+    // 값 검증 단계: 이 PC에 토큰이 없으면 hosting.noToken, 있으면 "Request rejected" — 어느 쪽이든 GitHub에는 아무것도 보내지 않고 거절
+    const rejected = (r) => r.ok === undefined && /Request rejected|hosting\.noToken|noSavedToken/.test(String(r.err));
+    for (const [what, cmd, args] of [
+      ["번호 0", "pr_merge", { number: 0, method: "merge", deleteBranch: false }],
+      ["번호 i32 초과", "pr_comment", { number: 2147483648, body: "x" }],
+      ["빈 본문 코멘트", "pr_comment", { body: "  \n" }],
+      ["변경 요청 빈 본문", "pr_review", { event: "REQUEST_CHANGES", body: "" }],
+      ["코멘트 리뷰 빈 본문", "pr_review", { event: "COMMENT", body: " " }],
+      ["본문 NUL", "pr_comment", { body: "a\u0000b" }],
+      ["본문 65537자", "pr_comment", { body: "가".repeat(65537) }],
+      ["owner에 ..", "pr_merge", { repo: { ...R, owner: ".." }, method: "merge", deleteBranch: false }],
+      ["name에 슬래시", "pr_comment", { repo: { ...R, name: "a/b" }, body: "x" }],
+    ]) {
+      const r = await inv(cmd, args);
+      if (!rejected(r)) throw new Error(`${what}: 거절돼야 함: ${JSON.stringify(r).slice(0, 300)}`);
+    }
+  });
+
   // ---- jj 30f: 실제 UI 경로(빠른 실행 팔레트·우클릭 메뉴·prompt·시트·OS ask)로 진행한다. IPC 직접 호출은 준비·검증(상태 읽기, 밖에서 jj가 바뀐 상황)에만 쓴다.
   // 네이티브 메뉴는 JS로 못 누르므로 `window.__e2eDomMenu = true`로 우클릭 메뉴를 DOM 메뉴로 띄운다(menu.tsx). OS 확인창은 `window.__e2eAsk`(bridge.ts `ask`의 E2E 훅, VITE_E2E_APP 빌드 전용; `__TAURI_INTERNALS__.invoke`는 덮어쓸 수 없다)로 문구를 모으고 승인한다(window.__asked).
   const jjInv = (cmd, args = {}) => js(`try { return { ok: await window.__TAURI_INTERNALS__.invoke(${JSON.stringify(cmd)}, ${JSON.stringify({ repo, ...args })}) }; } catch (e) { return { err: String(e) }; }`);
